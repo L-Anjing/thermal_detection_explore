@@ -1,154 +1,151 @@
-# ThermalNav Demo
+# ThermalNav：SCOUT MINI + Small House + 单目 Thermal + LiDAR
 
-C++17 / ROS2 主动探索 Demo：融合 Depth 与双目 RGB 灰度估计的稀疏深度，维护三维占据地图和 BEV，通过现有 Go2 SRU 执行 PointGoal 导航。
+最新实测结论、重复探索与等待问题、后续优先级见 [docs/STATUS.md](docs/STATUS.md)。本轮已完成增量修复与有界仿真；长期探索效率与完整搜索验收仍有未解决项。
 
-当前完成情况、实测结果、未验证功能与剩余阻塞见 [STATUS.md](STATUS.md)。
-
-## 功能展示
-
-| 功能 | 输出 |
-| --- | --- |
-| 双目灰度与匹配 | `/thermalnav/stereo/left_gray`、`right_gray`、`matches` |
-| 稀疏深度与置信度 | `/thermalnav/stereo/depth_sparse`、`confidence`、`points` |
-| 三维占据与二维 BEV | `/thermalnav/occupied_voxels` 点云、`/thermalnav/bev` 二维导航 OccupancyGrid |
-| 碰撞高度诊断 | `/thermalnav/obstacle_voxels`：与 BEV 使用相同占据阈值和碰撞高度范围 |
-| 相机观测覆盖 | `/thermalnav/coverage` |
-| 探索与人员目标 | 候选点、轨迹、目标标记及 `/goal_pose` |
-| 对照评测 | `/thermalnav/evaluation`：稀疏深度误差、参考地图完整度、错误自由格数量 |
-| 运行状态 | `/thermalnav/status`：输入来源、融合状态、耗时及探索进度；`/thermalnav/stereo/status`：双目配对数与阻塞原因 |
-
-## Pipeline
-
-```mermaid
-flowchart LR
-    A[D455f参考Depth] --> F[三维占据融合]
-    B[TWIN612几何参考<br/>左右RGB灰度] --> C[稀疏深度] --> F
-    D[Odom / TF] --> F
-    F --> E[BEV与覆盖图] --> G[探索目标选择] --> H[PointGoal] --> I[SRU] --> J[Go2]
-    K[原有SRU深度输入] --> I
-```
-
-## 使用说明
-
-### Hospital 搜索 Baseline
-
-v1.0 管理器将未下发的候选拒绝与已执行目标失败分别统计。目标按空间位置关联，保留 ACTIVE/REACHED/REJECTED/FAILED/DEFERRED/EXHAUSTED 状态；重复失败受仿真时间冷却限制，地图或机器人位置明显变化后可重新评估。执行只验证当前 SRU 路段，先处理到达反馈，再决定后续路段；到达半径保持 SRU 原有 0.75 m。执行超时、无进展及失败冷却使用 Odom 仿真时间，输入新鲜度使用墙钟时间。
-
-无可执行 Frontier 后进入 `REMAINING_AREA_SCAN`。视点使用实际 CameraInfo/TF 检查地面投影、遮挡和到达范围；没有终端朝向接口时，可用经过相同安全验证的接近路段朝向扫描区域，不新增速度控制。到达后等待真实热代理帧，按目标连通区域的新增扫描格判断收益；无收益记为 `no_coverage_gain`，不再当作有效补扫。没有安全视点时保留覆盖缺口，以 PARTIAL/BLOCKED 结束，只有满足覆盖与目标记录条件才是 COMPLETED。
-
-同一结果目录保留 `metrics.csv`、逐目标/阶段/覆盖采样 `events.jsonl`、带仿真时间戳的 `trajectory.csv`。几何比例分母为配置 ROI 面积；扫描比例分母为当前已建图自由地面，不能解释为全 Hospital 或全部三维空间的搜索覆盖。`BASELINE_METRICS_FILE` 可选择实验目录。已有地图的单独补扫测试可在管理器空闲时调用 `/thermalnav/baseline/scan_remaining`，或用 `BASELINE_INITIAL_STAGE=remaining_scan` 启动；该测试不伪造地图、观测或到达结果。
-
-轨迹发布与地图周期解耦：`/thermalnav/trajectory` 随 Odom 发布，并补上实时末端；历史采样与建图证据不变。RViz 的 Live Robot Odometry 直接订阅 `/robot0/odom`，不会等待新地图才更新。
-
-新启动仿真可添加 `SIM_ONLY_SAFETY_ORACLE=1` 自动加载安全校验器；已有仿真可在 Script Editor 中加载独立脚本，无需重启。探索侧显式设置 `BASELINE_SAFETY_MODE=sim_only_safety_oracle`，两侧均未启用时保持原 Depth 安全约束。
-
-启动安全默认仍为 `depth_only`，Unknown footprint 会停止探索。仿真专用的 `BASELINE_SAFETY_MODE=sim_only_safety_oracle` 可对有限 Frontier/检查候选的扫掠区域使用独立 PhysX 校验；必须先在正在运行的 Isaac Script Editor 加载 `go2_omniverse/core/sim_safety_oracle.py`。它只检查请求路径（每段不超过 6 m），验证机身碰撞高度带与地面支持；候选路径认证只进入管理器的安全证明，不写入地图。已执行位姿可通过下述独立通行证据进入导航 Occupancy；不会成为相机观测、Explored、Thermal Coverage 或信息增益。启动 footprint 证书固定于认证位置；后续路径需独立验证且证明过期/越界/出现新障碍立即取消目标。这是显式使用仿真几何的测试模式，不能报告为纯 Depth 探索或真机方案。
-
-RViz 主地图为原生 OccupancyGrid，交互方式对齐本工作空间 Point-LIO 的 `XYOrbit`：滚轮/右键拖动缩放、左键拖动旋转、中键拖动平移。工具栏默认 MoveCamera，提供选择、聚焦和距离测量；Views 面板保存 `2D BEV - top down`（左键平移）和 `3D Occupancy - orbit` 两种视图。RGB BEV、Coverage 和双目匹配图像仍可用 `Add → By topic` 添加，通用配置默认不创建这些预览窗格；Hospital 配置另有独立的 BEV Decision Image 预览，主视图仍是原生 OccupancyGrid。当前传感器与地图实际在 `odom`，保持该 Fixed Frame；Point-LIO 的 `camera_init` 必须有真实 TF 才能叠加，不能用虚假的单位变换对齐。
-
-适配 [Tavasoli et al., DOI:10.1111/mice.13319](https://doi.org/10.1111/mice.13319) 的高层流程：最近 Frontier 聚类 → 无可执行 Frontier 后检查最近未扫描区域。距离采用安全可行路径长度；聚类中心投影到可达自由空间，检查区观察点需要二维无遮挡视线。使用 Go2、Depth、SRU 和前向语义合成热图，替代论文的 MAV、2D LiDAR、RRT*/DWA 和向下热相机，因此不是整套无人机系统的原样复现。Baseline 不调用 VLM、不按信息增益排序，也不因发现人员改变目标优先级。
-
-```mermaid
-flowchart LR
-    S[Hospital + Go2 + 人物引用] -->|RGB / Depth / visible semantics| T[独立 Synthetic Thermal Generator]
-    T -->|32FC1 raw| P[独立热阈值代理检测器]
-    P --> R[候选记录 / 标记 / 离线评价]
-    S -->|Depth + Odom/TF| M[独立几何 Mapper]
-    T -->|对齐有效 Depth| C[Mapper 中独立 Scan Layer]
-    M --> E[独立最近 Frontier / 剩余扫描 Manager]
-    C --> E
-    E -->|PointGoal| N[外部 SRU 进程]
-    N -->|cmd_vel| S
-```
-
-按顺序在不同终端运行；已有仿真运行时不要再启动第二个仿真：
+## 主线：一键启动完整 Pipeline
 
 ```bash
-# go2_omniverse：引用本地人物资产，三人在不同房间，一人在入口空地。
-HOSPITAL_PEOPLE=1 SIM_ONLY_SAFETY_ORACLE=1 SKIP_ROS_BUILD=true bash commands/run_sim.sh
-# thermalnav_demo：只通过 ROS 2 与仿真和 SRU 通信。
-bash run_demo.sh build
-BASELINE_SAFETY_MODE=sim_only_safety_oracle bash run_demo.sh hospital-baseline
-bash run_demo.sh doctor
-bash run_demo.sh rviz
-# 单独的评价进程读取 GT；运行中的策略和检测器不读取 GT。
-bash run_demo.sh baseline-evaluate
-bash run_demo.sh stop
+cd /home/li/thermal_exploration/thermal_dete_explore
+bash start_target_region_vlm.sh
 ```
 
-`config/hospital_baseline.yaml` 配置 ideal/noisy/challenging 合成模式、类别响应、噪声、模糊、降采样、热阈值、搜索 ROI 与输出路径。默认使用原 `front_cam` 的 640×360 同视角 RGB/Depth/Semantic/标签表，四者严格同时间戳，TF 按帧时间查询；它不代表 TWIN612 光谱或噪声物理模型。`/thermalnav/thermal/raw` 为浮点代理信号，`colorized` 仅用于显示；独立检测器只订阅 raw、对齐 Depth/CameraInfo 和 TF，输出 `hot_mask`、JSON `boxes`、`detections` 和 `markers`，不订阅语义或人物 GT。可疑目标按掩码内有效深度定位，多帧关联；阈值检测对其他暖物体可能误检，不是 Thermal YOLO 性能。
+默认打开 Gazebo 和一个 RViz，运行 **SCOUT MINI → small_house → LiDAR Occupancy BEV → ROSE2 在线 Region 分割 → Target-Aware / Region-by-Region 探索 → 事件触发真实 VLM → 安全路径平滑与前瞻跟踪**。执行、沿途观察收益预测和 RViz 使用同一条规划路径。
 
-Mapper 在此模式仅建图，原 RGB HOG 与内嵌探索禁用。`/thermalnav/scan_mask` 的 -1/0/100 分别表示未定义扫描区域、已建图自由但未扫描、已有效扫描；几何障碍仍由 `/thermalnav/bev` 表达。扫描只按真实可见深度更新地面平面，不按轨迹填充，不表示全部三维遮挡空间已检查。未知净空和未知 footprint 保留，若无安全初始路径，Manager 会以 `BLOCKED` 停止并保留覆盖缺口，不强行移动。
+本机 API Key 已直接写在本地脚本 `config/vlm_local.sh` 中，启动器自动加载，**不需要在终端先 export**。文件权限为 0600，Git 与 Docker 构建上下文均忽略它；环境变量可以覆盖其中的默认值。模型为 `qwen3.8-omni-flash`，使用现有千问端点的 Responses API。
 
-建图证据分别保留相机三维射线净空、可靠地面、占据、近场推断与已验证通行。`/thermalnav/camera_observed_free` 仅发布具有地面及完整碰撞高度净空证据的自由格；`/thermalnav/verified_traversed` 仅发布与 Odom 时间戳、位置严格匹配且通过 PhysX 碰撞/地面支持检查的实际历史 footprint 内完整栅格，不在位姿之间插值，也不采用候选路径的未来采样点。后者需显式启用 `verified_traversal_mode:=sim_only_safety_oracle`（默认 disabled；Hospital 启动脚本跟随 `BASELINE_SAFETY_MODE`），已观测障碍始终优先。`/thermalnav/bev` 融合可信自由证据供导航使用，`/thermalnav/explored` 继续区分真实相机观测与近场推断。上方净空未观测、真实遮挡或没有认证的历史区域保留 Unknown。占据融合采用进入 0.65、退出 0.45 的滞回，单次清空射线不会直接抹除可靠障碍。
-
-实时决策显示独立于选点与 SRU：`/thermalnav/exploration/decision_trace` 发布实际候选、拒绝原因、验证路径距离及选中 ID；独立可视化节点以 2 Hz 发布 `/thermalnav/exploration/markers` 与 `/thermalnav/bev/decision_image`。浅绿表示原始 Frontier，鲜绿表示可达候选，红色标注拒绝原因，金色标出选中目标，青色表示补扫视点。虚线仅表达机器人与目标的选择关系；紫色 `/thermalnav/exploration/selected_path` 是经过检查的高层候选路径，不是 SRU 预测轨迹。原始 OccupancyGrid 和 XYOrbit 主视图保留，辅助图像不会修改导航地图。
-
-独立的 `/thermalnav/baseline/coverage_gaps` 仅用于诊断，-1/0/50/75/100 表示未知、已扫描、未扫描、无安全可执行视点的扫描缺口、几何障碍；它不作为规划 Occupancy 输入。75 表示当前安全证据下被阻塞，不能解释为已经证明物理上永远不可观测。
-
-`/thermalnav/baseline/status` 发布状态与阻塞原因。`/tmp/thermalnav_baseline/metrics.csv` 包含 ROI 几何覆盖、已建图自由地面的热扫描比例、未扫描面积、未建图 ROI、阻塞扫描缺口、时间、路径、栅格重入近似冗余路径、确认候选数和失败目标。`baseline-evaluate` 另存带全场景人员召回率/XY 定位误差的 evaluated CSV，以及从渲染语义像素和深度得到的独立可见性记录；未访问房间中的人物仍计入召回率分母。所有指标仅用于本合成代理实验。
-
-当前位姿接口使用 `/robot0/odom` 与 `odom → camera` TF；未来 Point-LIO/FAST-LIO2 应由独立节点提供相同坐标契约或 ROS 适配器，不引入跨工程源码 import。SRU 仍使用既有 PointGoal 接口：目标以 odom 世界坐标发布，到达依据其既有 0.75 m 阈值和零速度观测，失效/超时发送当前位置目标取消；此部署模型不需要 Route，未关闭任何必需输入。
-
-依赖：ROS2 Humble、OpenCV 开发库、`liboctomap-dev`、`nlohmann-json3-dev`、`libcurl4-openssl-dev`、`ament_cmake_gtest`。
-
-在 `thermalnav_demo` 仓库目录编译与测试：
+新机器需自行创建 `config/vlm_local.sh` 并填入自己的 Key；本地示例：
 
 ```bash
-bash run_demo.sh build
-bash run_demo.sh test
-bash run_demo.sh integration-test
+if [[ -z "${DASHSCOPE_API_KEY:-}" ]]; then
+    export DASHSCOPE_API_KEY='填入你的 API Key'
+fi
+export VLM_MODEL="${VLM_MODEL:-qwen3.8-omni-flash}"
+export VLM_BASE_URL="${VLM_BASE_URL:-https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1}"
+export VLM_API_STYLE="${VLM_API_STYLE:-responses}"
 ```
 
-推荐的硬件参考配置：
-
-| 传感器 | 仿真几何设置 |
-| --- | --- |
-| D455f Depth | 87°×58°、0.6–6 m；HD 几何以 640×360 渲染 |
-| 两只 TWIN612 的 RGB 灰度代理 | 640×512、12 μm 像元、**25 mm 镜头** |
-| 热红外双目基线 | **120 mm，仿真暂定值** |
-
-位姿、基线及镜头参数位于 `go2_omniverse/configs/robot_extrinsic.yaml`，可通过 `STEREO_BASELINE`、`THERMAL_LENS_MM` 覆盖。原有 SRU 相机与控制接口保留。
-
-先在另一个终端启动仿真：
+主线默认使用 `v1_b` 统一 Thermal/Target/Future 评分；可切换原评分做对照：
 
 ```bash
-STEREO_RGB=1 CAMERA_RIG=d455f_twin612 bash ../go2_omniverse/commands/run_sim.sh
+THERMAL_CENTRIC_MODE=baseline bash start_target_region_vlm.sh
+THERMAL_CENTRIC_MODE=v1_a bash start_target_region_vlm.sh  # Thermal + Target / 运动时间
+THERMAL_CENTRIC_MODE=v1_b bash start_target_region_vlm.sh  # 再加 Future / 分支承诺 / 二步前瞻
 ```
 
-启动建图，再在其他终端查看或启用探索：
+默认启用**解析前方近场补盲**，不再配置或硬编码补盲距离。每个有效热图使用实际 TF/K、测得地面、现有高度带与 AND/OR 规则计算 `d_start`，中心衔接半径为 `d_start + BEV resolution`；视场边缘按完整视锥方程解析修正。实际更新、NBV、RViz 共用同一稠密栅格模型，消除隔格采样孔和近远场断层。仅填 Free、射线遇 Occupied/Unknown 截断，侧后方只允许真实机身足迹；无 360° 圆形扩张，也不需手动校准。诊断关闭可用 `FORWARD_NEAR_FILL=false`，不会恢复旧圆形推断。
+
+初始热扫描默认启用，角速度按用户选择为 **1.5 rad/s**，累计实际 yaw 达到 360° 后停止，并等待稳定后的有效热帧再选首个 NBV；超时 30 仿真秒。仅每次任务执行一次，已确认的狭长走廊起点跳过，起点安全时不以原地旋转漂移量拒绝扫描。碰撞、速度反馈及传感器新鲜度检查保留。`INITIAL_SCAN=false` 可关闭；本轮 NBV 同预算对照统一关闭初扫以排除混杂。1.5 rad/s 尚无单独耗时实测结论。
+
+本轮三组 120 秒 NBV 功能对照：Baseline/V1-B 预检通过；V1-A 完成 2 MOVE + 2 LOOK，未达到至少 3 MOVE 的检查。V1-B 每米热收益提高，但转向和整次 NBV 开销尚未改善，不能宣称全面提效。详见 `docs/STATUS.md`。
+
+三种配置共用真实热观察更新、目标记忆、安全路径与事件触发 VLM。Future 是有界机会估计，不是实际覆盖面积；V1 尚属短时预检版本，结果和限制见状态文档。
+
+常用命令：
 
 ```bash
-CAMERA_RIG=d455f_twin612 MAPPING_SOURCE=fused bash run_demo.sh observe
-CAMERA_RIG=d455f_twin612 bash run_demo.sh rviz
-CAMERA_RIG=d455f_twin612 bash run_demo.sh stereo-status
-bash run_demo.sh start
-bash run_demo.sh status
-bash run_demo.sh stop
+bash start_target_region_vlm.sh --gui       # 默认就是 GUI + small_house
+bash start_target_region_vlm.sh --headless  # 不打开窗口
+bash start_target_region_vlm.sh --dry-run   # 查看组合配置，不启动、不调用 API
 ```
 
-`/thermalnav/bev` 是二维导航 OccupancyGrid；`/thermalnav/occupied_voxels` 是概率阈值以上的三维占据体素，包含观测到的地面表面，不能与 BEV 自由格逐格对照。两者同时显示时点云可能遮住地图。RViz 主地图使用 `/thermalnav/bev` OccupancyGrid。启动 `bash run_demo.sh rviz` 时，RGB proxy 会按 `CAMERA_RIG` 自动映射到对应左目：`legacy` 使用 `/robot0/front_cam/rgb`，`d455f_twin612` 使用 `/robot0/twin612_left/rgb`。BEV RGB 图像不再默认创建独立窗格，可通过 Add → By topic 添加，避免与主地图混淆。双目显示 `No Image` 时运行 `bash run_demo.sh stereo-status`：它检查前端节点和四个输入话题，并显示状态中的配对/时间戳/TF 阻塞原因。若状态有配对但 RViz 仍无图，再检查 RViz Image display 的 Topic 和 QoS。
+默认配置：
 
-`MAPPING_SOURCE` 可选 `depth_only`、`stereo_only`、`fused`。`CAMERA_RIG=legacy` 使用原前置相机加右目。Go2 仿真保持 `use_sim_time=false`。
+| 项目 | 默认值 |
+|---|---|
+| 机器人 / 场景 | `scout_mini` / `small_house` |
+| Region / 探索 | `rose2` / `target_aware` + `region_by_region` |
+| VLM | 真实 HTTP，事件触发；`VLM_MAX_REQUESTS=-1`，无次数上限 |
+| NBV / 初始化 | `v1_b` / 一次 360° 热扫描，1.5 rad/s |
+| 导航净空 | 含轮胎矩形 `0.620 × 0.540 m`，默认外扩 `0.05 m`；检查 SE(2) 路径、转弯与制动扫掠 |
+| 路径 | 安全平滑 + 前瞻跟踪；仍执行原有碰撞、Unknown 和数据新鲜度检查 |
+| 仿真实时率 | `SIM_REAL_TIME_FACTOR=0.6`，用于当前主机功能验证，未代表全速实时性能达标 |
+| 空闲退出 | 默认关闭固定 IDLE 超时；Ctrl+C 停止本轮运行 |
+| 日志 | `log/scout_latest/`，本轮覆盖使用 |
 
-`fused` 启动时要求左右图像与标定均有发布者，并核对已运行双目前端的四个输入参数；运行中断流允许显式 Depth 回退。配置 `fused` 不表示每帧都使用双目：查看 `/thermalnav/status` 的 `bev.sources`、`stereo_points` 与 `fused_two_sources`。空匹配不会成为有效双目证据。图像输入使用与 Isaac 发布端匹配的 Reliable QoS，保留严格同时间戳配对；`stereo/status` 区分缺图、缺标定、时间不配对、TF 等待、低纹理、零有效匹配和断流。
+VLM 保留冷却、去重、超时、协议校验和过期拒绝，不直接控制速度。`--gui` 中绿色细线为累计实际行驶轨迹，紫色为当前规划路径；同一个 RViz 显示原始 LiDAR BEV、Region/Portal 分割图和当前热图；主视图将累计轨迹、当前路径叠加在 thermal coverage 上。终端输出启动配置、传感器就绪、规划/执行结果、分割状态、VLM 请求及定期进度。位置与目标沿用最初的机器人朝向箭头、黄色目标点及观察方向箭头，不使用五角星或三角符号；RViz 的 LiDAR BEV 分割图仅用区域颜色区分，不显示文字、Portal、轨迹或规划线，只叠加机器人当前位置。轨迹与规划路线只显示在 thermal coverage BEV；目标位置与 ID 叠加在该视图，当前热图显示同步检测框及跟踪 ID，不显示协方差圈。显示不修改导航地图。
 
-原前置 `/robot0/front_cam/depth` 独立送入 SRU，建图退化参数只修改 mapper 内部副本。当前 Go2 前置相机与 B2W 训练 RayCaster 的视场和安装位置不同，缩放到 64×40 不会消除这种差异。SRU 的 5 Hz 按仿真时间执行；相机渲染负载降低仿真推进率时，墙钟指令频率也会下降。BEV 使用固定地面高度和单层碰撞高度带，对坡面、楼梯和多层空间仍有限制；未知净空保留为未知。
+主线配置为 `config/robot_scout_mini.yaml`。导航使用包含轮胎最外缘的矩形 footprint，`robot.footprint_inflation_m: 0.05`（支持 0.05–0.10 m）；不叠加旧外接圆栅格膨胀或额外目标净空。A* 搜索掩码仅用于候选搜索，接受路径、原地转向及实际命令/制动尾迹均须通过完整矩形扫掠检查，Occupied/Unknown 仍阻挡。`target_aware.yaml` 的 `rectangular_footprint_enabled: false` 可回退旧模型，`start.sh` 几何 Baseline 保持原模型。修改后需要重启；不热改正在运行的测试。整体巡航目标为 **1.2 m/s**，仅在曲率、障碍或制动需要时局部调速；效率修复默认开启，可用 `EFFICIENCY_FIX=false` 回退本轮任务与跟踪逻辑。 单目热相机镜头中心标称离地 0.8 m（底盘原点离地 0.158 m，安装外参 z=0.642 m），SDF 与 TF 使用同一份配置。主要接口：`/cmd_vel`、`/odom`、`/livox/lidar`、`/livox/imu`、`/thermal/image_raw`、`/thermal/camera_info`。物理几何和惯性来自官方 SCOUT URDF，导航包络配置不替代模型参数；来源、固定 commit 与未标定参数见 `ros2_pkgs/third_party/scout_description/upstream/provenance.json`。
 
-建图支路的 Depth 缺失与噪声对照示例：
+### 首次准备与增量构建
 
 ```bash
-CAMERA_RIG=d455f_twin612 MAPPING_SOURCE=fused \
-MAPPING_DEPTH_HOLE_FRACTION=0.35 MAPPING_DEPTH_NOISE_SIGMA=0.01 \
-bash run_demo.sh observe
+bash config/docker/build.sh scout
+bash scripts/build_gazebo.sh
+# 仅缺少 Small House 资源时执行；已有固定版本资源会复用
+bash start.sh --prepare-small-house
 ```
 
-还可设置 `MAPPING_DEPTH_DROPOUT` 和 `MAPPING_DEPTH_MAX_RANGE`。这些参数只作用于建图输入。
+普通启动直接复用现有镜像和 Small House 资源，不自动构建。`thermal_dete_explore-scout-base:humble` 保存系统依赖，普通 `config/docker/build.sh scout` 复用它，仅更新项目层；只有修改系统依赖时才显式运行 `bash config/docker/build.sh scout-base`。运行镜像为 `thermal_dete_explore-scout:local`，仿真容器为 `thermal_dete_explore_sim`。
 
-在仿真启动命令中增加 `CAMERA_EVAL_GT=1`，可发布仅供评测的左目深度参考；随后执行 `CAMERA_RIG=d455f_twin612 bash run_demo.sh evaluate` 查看同相机稀疏深度误差及地图指标。
+ROSE2 使用独立的 `thermal_dete_explore-rose2:local`（固定版本官方 Noetic Python/ROS 基础镜像）；缺少时执行 `bash config/docker/build.sh rose2`。不再依赖 IPA 镜像、Action Server 或旧项目。ROSE2 源码及 Python 依赖在临时容器内存文件系统中准备，启动仍需要网络，退出自动删除。主系统保持 ROS2 Humble。IPA 部署、旧双轮平台和对应镜像已移除；SCOUT 四轮运动所需的 Gazebo 原生 DiffDrive 插件保留。
 
-直接探索可使用 `heuristic` 或 `vlm` 命令替代 `observe`。VLM 配置 `THERMALNAV_VLM_URL`、`THERMALNAV_VLM_MODEL` 和可选 `THERMALNAV_VLM_KEY`；YOLO 配置 `THERMALNAV_DETECTOR_ONNX`。
+## 支线与开发工具（统一在此维护）
 
-`doctor` 检查原有 SRU 传感器链路；`validate` 和 `manual-check` 在 `observe` 模式下执行探索或 PointGoal 检查。自动启动外部 SRU 的环境可通过 `SRU_SETUP`、`SRU_PYTHON` 指定。
+| 用途 | 入口 |
+|---|---|
+| 原 geometry-only baseline，无 VLM | `bash start.sh --gui --scene small_house` |
+| baseline 的传感器检查 / 手动导航 | `bash start.sh --stage sensors` / `bash start.sh --stage navigation` |
+| 教学楼场景对照 | `bash start_target_region_vlm.sh --scene teaching_building` |
+| 无 API 调试，仍运行主线其余层 | `bash start_target_region_vlm.sh --mock-vlm` |
+| 使用原 Region backend | `REGION_SEGMENTATION_BACKEND=baseline bash start_target_region_vlm.sh` |
+| 使用原导航跟踪 | `SMOOTH_NAVIGATION=false bash start_target_region_vlm.sh` |
+| 固定时长闭环验证 | `ros2_pkgs/thermalnav_active/tests/validate_scout_pipeline.py`，默认 small_house，可显式选择教学楼 |
+| SCOUT URDF 适配开发工具 | `scripts/render_scout.py` |
+| 可选 FAST-LIO 源码构建 | `scripts/build_lio.sh`；默认不启动 FAST-LIO |
 
-SRU 默认使用 `baseline`，对应 `sru_test` 已记录 GT Depth PointGoal 测试的 `b2w_navigation_ppo/2026-10-27_01-22-52_b2w_ppo_full/model_5000.pt`，通过部署工程现有 `nav_policy_baseline.onnx` 推理。导出旁的 JSON 记录原 checkpoint SHA-256。`config/sru_pointgoal.yaml` 固定 5 Hz、横向倍率 1.0、三轴新指令滤波权重 0.5，目标高度使用机身世界高度。训练中的随机延迟、噪声、动作偏置和滤波随机化不等同于这个确定性部署配置，B2W 到 Go2 的相机和运动差异仍需闭环验证。可用 `SRU_POLICY_VARIANT=safety` 选择后续 `model_2999.pt` 导出，或显式指定 `original`。复用已有 SRU 时会核对 `policy_variant`，不匹配则报错；复用外部节点时还需确认其参数与该 YAML 一致。模型切换需重启 SRU；这与 Go2 的 Isaac Lab 底层行走策略独立。
+离线 ROSE2 工具复用历史真实 LiDAR BEV，普通启动无需执行：
+
+```bash
+python3 scripts/offline/prepare_rose2_bev.py
+ROSE2_DATA="$PWD/log/rose2_offline" bash config/docker/rose2/run.sh frame_000 frame_001 frame_002
+python3 scripts/offline/analyze_rose2_bev.py
+```
+
+增量分割与多模态升级：主线开启稳定 Region ID 和记忆维护，ROSE2 按仿真时间每 10 秒检查更新，最小间隔 5 秒；未变化地图跳过，单请求在途。VLM 同时接收当前热图、thermal observation BEV、LiDAR Region/Portal BEV 和结构化图。区域建议默认只记录 Shadow 结果，不改变执行决策。可分别用 `STABLE_REGION_TRACKING=false`、`VLM_MULTIMODAL=false` 回退相关层；原 geometry-only baseline 仍通过 `start.sh` 启动。升级验证状态与历史 900 秒结果分开记录，不能将历史结果视为本轮验收。
+
+单元回归与固定时长验证（会启动仿真并在真实模式下调用 VLM）：
+
+```bash
+python3 -m pytest -q ros2_pkgs/thermalnav_active/tests
+source /opt/ros/humble/setup.bash
+source install/local_setup.bash
+python3 ros2_pkgs/thermalnav_active/tests/validate_scout_pipeline.py \
+  --gui --scene teaching_building --seconds 300 --output log/scout_check
+# 历史教学楼对照请显式传 --scene teaching_building
+```
+
+## 当前语义、验证结果与未解决问题
+
+- 导航 Occupancy BEV 使用地面平面估计、相对高度阈值和三维射线证据，积分量程 **40 m**；已有 C++ LineFit 用于地面表面/相机 BEV 投影，范围 **11 m**，不向导航地图写 Free。地图容器为 **104×104 m、0.2 m/格**，这不是已知建筑边界，未测区域保持 Unknown。
+- LiDAR 是真实场景碰撞射线，采用 MID-360 的 360°、−7°～52° 视场近似，尚非 Livox 非重复扫描模式，也没有真实逐点时间；FAST-LIO 未验收。主线里程计来自 Gazebo 模型位姿，包含实际滑移，属于仿真里程计而非 SLAM；编码器估计另发 `/wheel/odom`。
+- Thermal BEV 显示 `/thermalnav/camera_bev` 的已观察表面历史，不是温度地图。三高度热可见性代理、可通行 Free 和真实人体确认具有不同含义。缺少可靠 LiDAR 深度时保留 bearing-only；空间确认不等于确认是真人。
+- 当前区域策略是“本区有安全有效候选则优先继续”。无候选约 15 秒、不可达 frontier、连续失败或低收益可使区域进入 DEFERRED 并允许换区，约 30 秒后可重试，切换滞回约 10 秒。路径仍走全局安全 A*，未限制在当前 Region mask 内，尚非严格逐房间清空。COMPLETED 要求无待探索/不可达 frontier、无待检查目标、无暂定 Portal、热覆盖代理至少 85%，连续 3 次不同观测满足条件。
+- ROSE2 仅对已测 Free 输出标签；共享目录 `.runtime/rose2_online` 传递单个最新请求/响应，坐标、原点、分辨率保持一致。等待、异常和未分配区域明确标为 provisional。Portal 继续由本工程的墙体支持及安全检查维护，上游分割不直接视作可靠门检测。
+
+最近完成的是 **teaching_building 场景**的 900.4 仿真秒测试，墙钟 25.55 分钟，实时率 0.587；**不能当作新默认 small_house 的 900 秒验收结果**。结果在 `log/scout_900/summary.json`：
+
+| 项目 | 实测结果 |
+|---|---|
+| 行驶 / 完成动作 | 115.21 m，15 次 MOVE，15 次有效观察 |
+| 异常 / 接触 | 2 次 LOOK 稳定后帧等待超时，0 条底盘接触消息 |
+| 真实 VLM | 25 次目标歧义请求；21 有效、3 校验失败、1 过期拒绝；17611 Token |
+| ROSE2 | 205/207 次成功，中位 3.37 s、P95 4.31 s；3 张快照非 Free 标签均为 0 |
+| Portal | 末次规划记录为 4 个几何瓶颈候选、2 条 logical 边界，未代表语义门验收 |
+| Region ID | 相邻快照重叠区原始 ID 保持率约 71.8%、2.4%；COMPLETED Region 为 0 |
+| 路径一致性 | 执行/RViz 944 条、执行/沿途收益预测 819 条，无签名差异 |
+| 定位统计 | 定位轨迹峰值 4、空间确认峰值 3，不代表独立人数；结束时仅一条保留位置的轨迹最近 GT XY 距离约 0.177 m，不代表总体精度 |
+
+当前仍未通过可靠逐房间搜索及全速实时性能验收。稳定 ID、拆分/合并别名、临时消失重关联和观察/目标历史保留已有受控测试；几何证据不足的提案仍保持 pending，不能把 ID 连续视为物理房间正确。长时记忆与真实多门口 VLM 决策仍需进一步验证，数据新鲜度等待及动作超时仍可能出现。原 geometry-only baseline 保留。
+
+### 本轮升级验证（独立于历史 900 秒）
+
+- 完整回归：287 项通过；SCOUT 四个包增量编译和项目镜像构建通过，复用系统依赖层。
+- 150.3 秒教学楼诊断短测：真实 VLM 6 次请求，4 有效、2 因上下文变化拒绝；审计记录确认每次发送三幅独立图像和匹配坐标的结构化上下文。目标歧义及新区域不确定事件已实际触发，4 条有效建议均仅记录 Shadow。
+- 同轮完成 3 次 MOVE/有效观察，行驶 9.25 m；发生 1 次动作超时，底盘接触消息为 0。执行/RViz 157 条、执行/沿途收益预测 138 条路径签名均一致。短测不代表零故障验收。
+- 此轮诊断暴露启动临时分区接管过度保守的问题，已修正并新增回归；修正后的复验另见 `log/region_vlm_upgrade_retest/summary.json`，不混用前轮统计。
+- 三张历史 LiDAR BEV 回放：标签侵入 Unknown/Occupied 均为 0；相关墙体证据不足时保留原分区，后两帧重叠区 ID 保持率均为 100%。这包含 pending 提案，不证明房间分离正确；旧快照缺少 thermal 原始历史，不声称已恢复它。
+- 受控四通道场景已验证 Portal 候选过滤、白名单、三图传输及过期拒绝；真实仿真多门口事件与 Region Stalled 尚不作为已通过项目。
+
+清理：已删除 IPA 部署/镜像、旧双轮模型/启动入口与过时实验日志。主线仅维护 SCOUT 平台，保留 ROSE2 所需 Noetic 基础环境、测试冻结数据及必要的 Gazebo DiffDrive 插件。其他独立项目的镜像未改动。
+
+修正后的教学楼复验完成 **121.2 仿真秒 / 222.6 墙钟秒**：ROSE2 13/13 次成功，跳过 6 次未变化地图；完成一次正式稳定分区接管，后续 12 个证据不足提案保持 pending。真实 VLM 4 次请求，3 有效、1 过期拒绝，均为 Shadow。三张实时快照的已观察 thermal 表面历史为 3471 → 5597 → 5702 格，前一帧已观察格均保留；标签侵入 Unknown/Occupied 为 0。行驶 16.50 m，完成 1 次 MOVE/有效观察，另 1 个候选因预期区域已经观察或遮挡被原安全逻辑取消；未达到验证器的至少 3 次 MOVE 门槛，因此不能将整轮验收记为全通过。最终混合拆分/合并别名去重细节由单元回归覆盖，未再跑第三轮仿真。两轮测试进程及本项目空闲仿真容器已清理。

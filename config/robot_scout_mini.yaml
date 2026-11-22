@@ -1,0 +1,98 @@
+# Official MINI; native Fortress four-wheel skid steering and model-pose odometry.
+# MID360 FOV GPU approximation, not a non-repetitive Livox scan-pattern emulator.
+robot:
+  type: scout_mini
+  base_frame: base_link
+  length: 0.62
+  width: 0.41
+  height: 0.184
+  mass: 132.3898489950015
+  base_height: 0.158
+  wheel_radius: 0.08
+  wheel_width: 0.084
+  wheel_separation: 0.4563536
+  max_linear_velocity: 1.2
+  max_angular_velocity: 1.5
+  max_linear_acceleration: 0.6
+  max_angular_acceleration: 1.0
+  cmd_topic: /cmd_vel
+  odom_topic: /odom
+  odom_frame: odom
+  sim_model_name: thermalnav_scout_mini
+  footprint_inflation_m: 0.05
+  wheelbase: 0.3132556
+  wheel_vertical_offset: -0.077
+  drive_joints:
+    left:
+    - front_left_wheel
+    - rear_left_wheel
+    right:
+    - front_right_wheel
+    - rear_right_wheel
+  odometry_source: gazebo_model_pose_3d
+  navigation_floor_height: 0.0
+  wheel_odom_topic: /wheel/odom
+lidar:
+  enabled: true
+  frame_id: livox_frame
+  topic: /livox/lidar
+  position:
+    x: 0.0
+    y: 0.0
+    z: 0.16
+  orientation:
+    roll: 0.0
+    pitch: 0.0
+    yaw: 0.0
+  horizontal_samples: 360
+  vertical_samples: 64
+  vertical_min_deg: -7.0
+  vertical_max_deg: 52.0
+  frequency: 10.0
+  min_range: 0.1
+  max_range: 40.0
+  model: mid360_fov_proxy
+  mapping_max_range: 40.0
+thermal_camera:
+  enabled: true
+  type: monocular
+  frame_id: thermal_camera_link
+  optical_frame_id: thermal_camera_optical_frame
+  image_topic: /thermal/image_raw
+  camera_info_topic: /thermal/camera_info
+  position:
+    x: 0.2
+    y: 0.0
+    # Relative to base_link; nominal base height 0.158 + 0.642 = 0.800 m above floor.
+    z: 0.642
+  orientation:
+    roll: 0.0
+    pitch: 0.0
+    yaw: 0.0
+  width: 320
+  height: 240
+  horizontal_fov_deg: 70.0
+  frequency: 10.0
+imu:
+  enabled: true
+  frame_id: livox_imu_frame
+  topic: /livox/imu
+  position:
+    x: 0.0
+    y: 0.0
+    z: 0.16
+  orientation:
+    roll: 0.0
+    pitch: 0.0
+    yaw: 0.0
+  frequency: 100.0
+target_localization:
+  method: lidar_projection
+  max_time_difference: 0.1
+  min_valid_points: 8
+  max_depth_mad: 0.2
+  depth_cluster_gap: 0.3
+  bbox_inset: 0.08
+  range_noise_m: 0.04
+  min_target_height: 0.25
+  max_target_height: 2.4

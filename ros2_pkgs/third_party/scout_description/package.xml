@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<package format="3">
+ <name>scout_description</name><version>0.4.2</version>
+ <description>AgileX official SCOUT MINI geometry, with a minimal Fortress adapter.</description>
+ <maintainer email="li15933001767@163.com">L-Anjing</maintainer><license>BSD</license>
+ <buildtool_depend>ament_cmake</buildtool_depend>
+ <export><build_type>ament_cmake</build_type></export>
+</package>

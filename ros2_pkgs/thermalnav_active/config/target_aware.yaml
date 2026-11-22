@@ -1,0 +1,112 @@
+# Engineering approximation; not the unavailable paper's exact equations.
+inspection_weight: 2.5
+inspection_scale: 1.0
+min_inspection_gain: 0.04
+min_inspection_per_second: 0.0005
+inspection_min_range_m: 0.8
+inspection_max_range_m: 8.0
+inspection_preferred_range_m: 3.0
+target_max_age_seconds: 60.0
+target_packet_max_age_seconds: 3.0
+target_required_views: 3
+target_reliable_sigma_m: 0.8
+target_association_distance_m: 1.0
+target_uncertain_association_max_m: 2.5
+target_extra_positions: 8
+target_min_depth_m: 0.7
+target_max_depth_m: 10.0
+stereo_edge_tolerance_px: 2.0
+target_processing_interval_s: 0.5
+
+# Opt in via TARGET_CONFIG_FILE; false reproduces the existing Target-Aware baseline.
+region_by_region_enabled: false
+region_completion_coverage: 0.85
+region_completion_observations: 3
+region_stall_actions: 3
+region_candidate_stall_s: 15.0
+region_switch_hysteresis_s: 10.0
+region_deferred_retry_s: 30.0
+# Independent of the legacy semantic sidecar; no model requests by default.
+event_vlm_enabled: false
+event_vlm_backend: mock
+event_vlm_cooldown_s: 30.0
+event_vlm_event_cooldown_s: 60.0
+event_vlm_map_revision_tolerance: 3
+event_region_prior_weight: 0.15
+event_prior_ttl_s: 30.0
+event_frame_max_age_s: 3.0
+event_memory_max_age_s: 30.0
+timeout_seconds: 10.0
+max_requests_per_run: 2
+# HTTP backend reuses VLMClient and environment credentials/model overrides.
+base_url: https://dashscope.aliyuncs.com/api/v2/apps/protocols/compatible-mode/v1
+api_style: responses
+model: qwen3.8-omni-flash
+max_output_tokens: 384
+
+# Original start.sh keeps the unchanged A*/ForwardTracker baseline.
+smooth_navigation_enabled: false
+smooth_corner_trim_m: 0.9
+smooth_min_trim_m: 0.08
+smooth_sample_spacing_m: 0.05
+lookahead_min_m: 0.35
+lookahead_max_m: 0.7
+lookahead_reaction_s: 0.5
+lookahead_max_cross_track_m: 0.45
+
+# Mainline wrapper opts into these incremental layers; start.sh stays baseline.
+stable_region_tracking_enabled: false
+rose2_update_interval_s: 10.0
+rose2_min_update_interval_s: 5.0
+rose2_new_free_area_m2: 4.0
+rose2_timeout_wall_s: 30.0
+rose2_result_max_age_sim_s: 30.0
+region_association_min_overlap: 0.2
+region_missing_grace_s: 60.0
+region_topology_confirmations: 2
+region_version_area_change_m2: 4.0
+region_reopen_unseen_area_m2: 1.0
+portal_association_distance_m: 0.8
+vlm_multimodal_enabled: false
+vlm_region_shadow_mode: true
+vlm_portal_tie_relative_margin: 0.2
+vlm_context_radius_m: 12.0
+vlm_context_image_size: 512
+vlm_context_map_image_delta_s: 1.0
+vlm_context_observation_age_s: 3.0
+
+# Incremental task/control fixes; mainline enables, EFFICIENCY_FIX=false rolls back.
+efficiency_fix_enabled: false
+align_reentry_rad: 0.65
+align_reentry_hold_s: 0.3
+inspection_task_stale_s: 30.0
+region_pending_max_age_s: 40.0
+
+# User-requested overall cruise; only geometric/braking safety regulates speed.
+tracking_cruise_speed_m_s: 1.2
+
+# baseline | v1_a (thermal + motion) | v1_b (+ future + branch/exit)
+thermal_centric_mode: v1_b
+target_equivalent_m2: 4.0
+future_weight: 0.7
+future_cap_m2: 4.0
+utility_time_floor_s: 3.0
+thermal_revisit_penalty: 0.008
+thermal_transit_quality: 0.65
+thermal_path_spacing_m: 2.0
+thermal_path_max_samples: 6
+motion_acceleration_m_s2: 0.6
+motion_angular_acceleration_rad_s2: 0.8
+
+# Enabled by mainline launcher; original baseline entry remains unchanged.
+forward_near_fill_enabled: false
+
+initial_scan:
+  enabled: true
+  rotation_angle_deg: 360.0
+  angular_velocity: 1.5
+  timeout_s: 30.0
+  run_once_per_mission: true
+
+# Actual body + outer tyre rectangle; inflation configured in robot YAML.
+rectangular_footprint_enabled: true

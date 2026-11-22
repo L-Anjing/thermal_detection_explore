@@ -1,0 +1,32 @@
+# Simulator only. Merge these sections into your external FAST-LIO configuration.
+# p_imu = p_lidar + [0,0,0.095]; IMU is at trunk/base origin.
+sensor_extrinsic:
+  imu_in_lidar_R:
+  - 1.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 1.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 1.0
+  imu_in_lidar_T:
+  - 0.0
+  - 0.0
+  - -0.095
+robot_extrinsic:
+  lidar_to_robot_R:
+  - 1.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 1.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 1.0
+  lidar_to_robot_T:
+  - 0.0
+  - 0.0
+  - 0.095

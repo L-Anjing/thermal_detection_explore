@@ -1,0 +1,165 @@
+<?xml version='1.0' encoding='utf-8'?>
+<robot name="scout_mini">
+  <link name="base_link">
+    <visual>
+      <origin rpy="0 0 1.5707963267948966" xyz="0.015 0.0231316650320557 0" />
+      <geometry>
+        <mesh filename="package://scout_description/meshes/scout_mini_base_link.STL" />
+      </geometry>
+    </visual>
+    <collision>
+      <origin rpy="0 0 1.5707963267948966" xyz="0.015 0.0231316650320557 0" />
+      <geometry>
+        <mesh filename="package://scout_description/meshes/scout_mini_base_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="inertial_link">
+    <inertial>
+      <mass value="132.3898489950015" />
+      <origin xyz="0.015 0.0231316650320557 0" />
+      <inertia ixx="0.185196122711036" ixy="4.30144213829512E-08" ixz="5.81037523686401E-08" iyy="0.364893736238929" iyz="-0.000386720198091934" izz="0.223868521722778" />
+    </inertial>
+  </link>
+  <joint name="inertial_joint" type="fixed">
+    <origin rpy="0 0 0" xyz="0 0 0" />
+    <parent link="base_link" />
+    <child link="inertial_link" />
+  </joint>
+  <link name="front_left_wheel_link">
+    <inertial>
+      <mass value="3" />
+      <origin xyz="0 0 0" />
+      <inertia ixx="0.006564" ixy="0" ixz="0" iyy="0.006564" iyz="0" izz="0.0096" />
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="package://scout_description/meshes/wheel.dae" />
+      </geometry>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.03" />
+      <geometry>
+        <cylinder length="0.084" radius="0.08" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="front_left_wheel" type="continuous">
+    <parent link="base_link" />
+    <child link="front_left_wheel_link" />
+    <origin rpy="-1.57 0 0" xyz="0.1566278 0.2281768 -0.077" />
+    <axis rpy="0 0 0" xyz="0 0 1" />
+  </joint>
+  <link name="rear_left_wheel_link">
+    <inertial>
+      <mass value="3" />
+      <origin xyz="0 0 0" />
+      <inertia ixx="0.006564" ixy="0" ixz="0" iyy="0.006564" iyz="0" izz="0.0096" />
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="package://scout_description/meshes/wheel.dae" />
+      </geometry>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.03" />
+      <geometry>
+        <cylinder length="0.084" radius="0.08" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="rear_left_wheel" type="continuous">
+    <parent link="base_link" />
+    <child link="rear_left_wheel_link" />
+    <origin rpy="-1.57 0 0" xyz="-0.1566278 0.2281768 -0.077" />
+    <axis rpy="0 0 0" xyz="0 0 1" />
+  </joint>
+  <link name="front_right_wheel_link">
+    <inertial>
+      <mass value="3" />
+      <origin xyz="0 0 0" />
+      <inertia ixx="0.006564" ixy="0" ixz="0" iyy="0.006564" iyz="0" izz="0.0096" />
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="package://scout_description/meshes/wheel.dae" />
+      </geometry>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.03" />
+      <geometry>
+        <cylinder length="0.084" radius="0.08" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="front_right_wheel" type="continuous">
+    <parent link="base_link" />
+    <child link="front_right_wheel_link" />
+    <origin rpy="1.57 0 0" xyz="0.1566278 -0.2281768 -0.076" />
+    <axis rpy="0 0 0" xyz="0 0 -1" />
+  </joint>
+  <link name="rear_right_wheel_link">
+    <inertial>
+      <mass value="3" />
+      <origin xyz="0 0 0" />
+      <inertia ixx="0.006564" ixy="0" ixz="0" iyy="0.006564" iyz="0" izz="0.0096" />
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="package://scout_description/meshes/wheel.dae" />
+      </geometry>
+    </visual>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0.03" />
+      <geometry>
+        <cylinder length="0.084" radius="0.08" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="rear_right_wheel" type="continuous">
+    <parent link="base_link" />
+    <child link="rear_right_wheel_link" />
+    <origin rpy="1.57 0 0" xyz="-0.1566278 -0.2281768 -0.076" />
+    <axis rpy="0 0 0" xyz="0 0 -1" />
+  </joint>
+  <transmission name="front_right_wheel_trans" type="SimpleTransmission">
+    <type>transmission_interface/SimpleTransmission</type>
+    <actuator name="front_right_wheel_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+    <joint name="front_right_wheel">
+      <hardwareInterface>hardware_interface/VelocityJointInterface</hardwareInterface>
+    </joint>
+  </transmission>
+  <transmission name="front_left_wheel_trans" type="SimpleTransmission">
+    <type>transmission_interface/SimpleTransmission</type>
+    <actuator name="front_left_wheel_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+    <joint name="front_left_wheel">
+      <hardwareInterface>hardware_interface/VelocityJointInterface</hardwareInterface>
+    </joint>
+  </transmission>
+  <transmission name="rear_left_wheel_trans" type="SimpleTransmission">
+    <type>transmission_interface/SimpleTransmission</type>
+    <actuator name="rear_left_wheel_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+    <joint name="rear_left_wheel">
+      <hardwareInterface>hardware_interface/VelocityJointInterface</hardwareInterface>
+    </joint>
+  </transmission>
+  <transmission name="rear_right_wheel_trans" type="SimpleTransmission">
+    <type>transmission_interface/SimpleTransmission</type>
+    <actuator name="rear_right_wheel_motor">
+      <mechanicalReduction>1</mechanicalReduction>
+    </actuator>
+    <joint name="rear_right_wheel">
+      <hardwareInterface>hardware_interface/VelocityJointInterface</hardwareInterface>
+    </joint>
+  </transmission>
+</robot>

@@ -1,0 +1,142 @@
+Panels: []
+Toolbars:
+  toolButtonStyle: 2
+Visualization Manager:
+  Class: ''
+  Displays:
+  - Class: rviz_default_plugins/MarkerArray
+    Name: Thermal coverage / measured surface history
+    Enabled: true
+    Namespaces:
+      thermal_coverage: true
+      robot_heading: true
+    Topic:
+      Value: /thermalnav/thermal_coverage_markers
+      Depth: 1
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+  - Class: rviz_default_plugins/MarkerArray
+    Name: Robot heading and selected viewpoint / original style
+    Enabled: true
+    Namespaces:
+      robot_heading: false
+      selected: true
+      selected_orientation: true
+      selected_frontier: false
+      candidates: false
+      candidate_orientation: false
+      exploration_state: false
+      observed_history: false
+      camera_observed_history: false
+      near_field_inferred: false
+    Topic:
+      Value: /thermalnav/exploration_markers
+      Depth: 1
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+  - Class: rviz_default_plugins/MarkerArray
+    Name: Thermal target positions / no covariance
+    Enabled: true
+    Namespaces:
+      thermal_target_position: true
+      thermal_target_label: true
+      thermal_target_uncertainty: false
+    Topic:
+      Value: /thermalnav/thermal/target_markers
+      Depth: 1
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+  - Class: rviz_default_plugins/RobotModel
+    Name: SCOUT MINI official geometry
+    Enabled: true
+    Description Source: Topic
+    Description Topic:
+      Value: /robot_description
+      Durability Policy: Transient Local
+      Depth: 1
+    Visual Enabled: true
+    Collision Enabled: false
+    Alpha: 1.0
+  - Class: rviz_default_plugins/Path
+    Name: Robot trajectory
+    Enabled: true
+    Alpha: 1.0
+    Color: 30; 180; 65
+    Line Style: Billboards
+    Line Width: 0.025
+    Pose Style: None
+    Buffer Length: 1
+    Topic:
+      Value: /thermalnav/trajectory
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+      Depth: 1
+    Value: true
+  - Alpha: 1.0
+    Class: rviz_default_plugins/Path
+    Color: 180; 35; 220
+    Enabled: true
+    Line Style: Billboards
+    Line Width: 0.06
+    Name: Current A* plan
+    Pose Style: None
+    Topic:
+      Durability Policy: Transient Local
+      Value: /thermalnav/path
+    Value: true
+  - Class: rviz_default_plugins/Image
+    Name: LiDAR BEV / occupancy
+    Enabled: true
+    Normalize Range: false
+    Transport Hint: raw
+    Topic:
+      Value: /thermalnav/lidar_bev_raw_debug
+      Depth: 1
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+  - Class: rviz_default_plugins/Image
+    Name: LiDAR BEV / Region segmentation
+    Enabled: true
+    Normalize Range: false
+    Transport Hint: raw
+    Topic:
+      Value: /thermalnav/lidar_bev_debug
+      Depth: 1
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+  - Class: rviz_default_plugins/Image
+    Name: Thermal image / tracked detections
+    Enabled: true
+    Normalize Range: false
+    Transport Hint: raw
+    Topic:
+      Value: /thermalnav/thermal/tracks_image
+      Depth: 1
+      Reliability Policy: Best Effort
+      Durability Policy: Volatile
+  Global Options:
+    Background Color: 45; 45; 45
+    Fixed Frame: odom
+    Frame Rate: 15
+  Tools:
+  - Class: rviz_default_plugins/MoveCamera
+  - Class: rviz_default_plugins/Interact
+  - Class: rviz_default_plugins/Select
+  - Class: rviz_default_plugins/FocusCamera
+  - Class: rviz_default_plugins/Measure
+  Views:
+    Current:
+      Angle: 0.0
+      Class: rviz_default_plugins/TopDownOrtho
+      Name: Current View
+      Scale: 22.0
+      Target Frame: odom
+      X: 0.0
+      Y: 0.0
+Window Geometry:
+  Height: 1000
+  Hide Left Dock: false
+  Hide Right Dock: true
+  Width: 1600
+  X: 50
+  Y: 70

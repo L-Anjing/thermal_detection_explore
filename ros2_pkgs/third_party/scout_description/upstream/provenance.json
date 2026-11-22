@@ -1,0 +1,16 @@
+{
+  "repository": "https://github.com/agilexrobotics/ugv_gazebo_sim",
+  "commit": "27633a956c845903ee630538afeb17fe70afdd84",
+  "source": "scout/scout_description",
+  "adaptations": [
+    "ROS2 ament installation only; original source retained",
+    "Remove Classic plugins and extra cameras/lidar; use native Fortress systems",
+    "Register chassis STL long axis to wheelbase X with +90 degree yaw",
+    "Keep official masses, inertia, wheel joints and cylinder collisions"
+  ],
+  "wheel_radius_m": 0.08,
+  "wheelbase_m": 0.3132556,
+  "track_m": 0.4563536,
+  "base_height_m": 0.157,
+  "hardware_parameter_calibration": false
+}

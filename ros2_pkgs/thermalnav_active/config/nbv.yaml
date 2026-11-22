@@ -1,0 +1,82 @@
+# CPU-only upper-level policy. Geometry, real observations and inference stay separate.
+# Continuous gain normalization: G/(G+6).
+gain_weight: 2.0
+cost_weight: 0.35
+risk_weight: 0.12
+revisit_weight: 0.35
+thermal_weight: 0.0
+gain_scale_m2: 6.0
+time_scale_seconds: 60.0
+unknown_weight: 0.35
+observation_range: 7.0
+min_gain_m2: 0.20
+min_move_gain_m2: 0.45
+min_gain_per_second: 0.008
+min_score: 0.005
+min_actual_gain_m2: 0.20
+max_clusters: 10
+min_cluster_cells: 3
+max_positions: 10
+positions_per_cluster: 2
+move_yaws_per_position: 3
+max_look_yaws: 10
+approach_distance: 1.8
+position_separation: 0.8
+comfort_clearance: 0.85
+cooldown_seconds: 25.0
+max_cooldown_seconds: 150.0
+history_seconds: 240.0
+max_history: 256
+max_no_gain_actions: 4
+stagnation_cooldown_seconds: 30.0
+sensor_timeout_seconds: 15.0
+completion_observed_fraction: 0.95
+
+# Successful, fresh-frame LOOK samples only. These affect score, never timeout.
+look_time_window: 12
+look_time_ema_alpha: 0.35
+look_time_prior_overhead_s: 1.0
+look_time_min_angle_rad: 0.35
+look_time_max_s_per_rad: 45.0
+look_failure_prior_successes: 3.0
+
+# Distinct pose/yaw records; similarity is used only for bounded penalties.
+low_yield_ratio: 0.25
+history_events_per_pose: 8
+history_position_radius_m: 1.2
+history_yaw_radius_rad: 0.7853981633974483
+history_failure_penalty: 0.45
+history_low_yield_penalty: 0.30
+history_visit_penalty: 0.03
+history_map_radius_m: 2.0
+history_map_change_fraction: 0.20
+history_map_change_min_cells: 8
+
+# Shared execution/candidate feedback; region decisions use measured geometry.
+# Existing 4m metric patches + current reachable map/frontiers, not rooms.
+planning_map_max_age_seconds: 2.0
+# Upper-level goal/path room for execution drift; bottom footprint unchanged.
+# Reserve the existing .35m observation-position tolerance at a target.
+# This tightens upper-level goal placement; tracker/footprint checks are unchanged.
+goal_margin_m: 0.35
+motion_stall_seconds: 12.0
+# Work budget only: visibility, score and safety thresholds stay unchanged.
+frontier_search_batch_positions: 12
+transit_prediction_samples: 3
+entry_failure_cooldown_seconds: 45.0
+frontier_transfer_enabled: true
+
+# Measured geometric regions; not confirmed semantic rooms.
+room_core_clearance_m: 0.9
+room_min_core_area_m2: 1.0
+room_max_passage_width_m: 1.8
+room_extra_positions: 4
+room_global_extra_positions: 6
+room_feedback_seconds: 120.0
+
+# Mainline stay-or-switch; original NBV utility and safety unchanged.
+intent_switch_relative_margin: 0.35
+intent_observe_relative_utility: 0.90
+intent_reactivate_gain_m2: 1.0
+intent_max_age_seconds: 30.0
+intent_geometry_refresh_decisions: 3

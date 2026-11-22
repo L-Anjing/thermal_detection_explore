@@ -1,0 +1,13 @@
+# Local fastlio_minco LineFit core; sensor height is supplied per current scan.
+# Ground support / interpolation below is display geometry, never nav Free.
+max_range: 11.0
+n_bins: 120
+n_segments: 180
+max_dist_to_line: 0.065
+max_slope: 0.15
+max_fit_error: 0.025
+max_start_height: 0.12
+long_threshold: 2.0
+max_long_height: 0.08
+line_search_angle: 0.2
+surface_max_edge: 2.0

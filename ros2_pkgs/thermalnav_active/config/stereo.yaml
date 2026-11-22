@@ -1,0 +1,9 @@
+# Simulation geometry only. TWIN612 calibration was not found/verified locally.
+# These are configurable proxy intrinsics, never claimed as factory calibration.
+baseline: 0.12
+x: 0.32715
+z: 0.04297
+width: 320
+height: 180
+horizontal_fov: 1.211
+rate: 10

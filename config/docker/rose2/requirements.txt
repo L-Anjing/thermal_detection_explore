@@ -1,0 +1,13 @@
+# Core ROSE + ROSE2 only. Optional Voronoi dependencies are lazy-loaded.
+numpy==1.23.5
+scipy==1.9.1
+scikit-image==0.20.0
+scikit-learn==1.2.2
+Shapely==1.8.5.post1
+matplotlib==3.7.5
+networkx==3.1
+opencv-python-headless==4.8.1.78
+Pillow==10.4.0
+descartes==1.1.0
+tabulate==0.9.0
+pypng==0.20220715.0

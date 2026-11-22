@@ -31,3 +31,13 @@ dist/
 *.so
 *.o
 *.a
+assets/
+docs/
+
+.venv/
+
+.runtime/
+/assets/aws_small_house/
+
+# Local VLM shell settings contain credentials.
+/config/vlm_local.sh

@@ -1,0 +1,36 @@
+# Gazebo Fortress native thermal: L16 counts * kelvin_per_count = Kelvin.
+x: 0.32715
+y: 0.0
+# Configurable simulation baseline; not a measured hardware calibration.
+stereo_baseline: 0.12
+z: 0.04297
+width: 320
+height: 180
+horizontal_fov: 1.211
+rate: 10
+near: 0.15
+far: 20.0
+kelvin_per_count: 0.01
+min_kelvin: 250.0
+max_kelvin: 350.0
+ambient_kelvin: 293.15
+# Assumed indoor surface temperatures, not measured material emissivities or
+# a heat-transfer solution. Applied in the native renderer before occlusion.
+background_surfaces:
+  - {match: [floor, ground], kelvin: 291.15}
+  - {match: [cabinet, table, desk, chair], kelvin: 295.15}
+  - {match: [planter], kelvin: 292.15}
+  - {match: [pillar, column], kelvin: 294.15}
+  - {match: [overhead, ceiling], kelvin: 296.15}
+display_low_kelvin: 289.15
+display_high_kelvin: 311.15
+display_mode: white_hot
+person_kelvin: 307.15
+threshold_kelvin: 300.15
+min_area: 18
+min_height: 6
+
+# Existing three-height coverage definition; near-field entry is solved from TF/K.
+coverage_height_bands_m: [0.4, 0.9, 1.4]
+coverage_height_aggregation: AND
+coverage_min_horizontal_range_m: 0.5

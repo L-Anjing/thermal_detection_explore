@@ -1,0 +1,337 @@
+Panels:
+- Class: rviz_common/Displays
+  Name: Displays
+- Class: rviz_common/Views
+  Name: Views
+Toolbars:
+  toolButtonStyle: 2
+Visualization Manager:
+  Class: ''
+  Tools:
+  - Class: rviz_default_plugins/MoveCamera
+  - Class: rviz_default_plugins/Interact
+  - Class: rviz_default_plugins/Select
+  - Class: rviz_default_plugins/FocusCamera
+  - Class: rviz_default_plugins/Measure
+  Global Options:
+    Fixed Frame: odom
+    Frame Rate: 15
+    Background Color: 0; 0; 0
+  Displays:
+  - Class: rviz_default_plugins/MarkerArray
+    Name: Thermal person locations (yellow uncertain / green localized)
+    Enabled: true
+    Value: true
+    Topic:
+      Value: /thermalnav/thermal/target_markers
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+      Depth: 1
+    Namespaces:
+      thermal_target_position: true
+      thermal_target_label: true
+      thermal_target_uncertainty: true
+  - Class: rviz_default_plugins/MarkerArray
+    Name: LiDAR Geometry / Regions and Portals
+    Enabled: true
+    Value: true
+    Topic:
+      Value: /thermalnav/room_debug
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+      Depth: 1
+    Namespaces:
+      region_fill: true
+      region_boundary: true
+      region_active: true
+      region_destination: true
+      region_label: true
+      portal_measured: true
+      portal_logical: true
+      portal_blocked: true
+      portal_label: true
+      region_map_extent: false
+  - Class: rviz_default_plugins/Odometry
+    Name: Live Robot Odometry
+    Enabled: true
+    Value: true
+    Topic:
+      Value: /robot0/odom
+      Reliability Policy: Best Effort
+    Keep: 1
+    Position Tolerance: 0
+    Angle Tolerance: 0
+    Shape:
+      Value: Arrow
+      Color: 255; 45; 45
+      Alpha: 1
+      Axes Length: 0.5
+      Axes Radius: 0.05
+      Head Length: 0.15
+      Head Radius: 0.08
+      Shaft Length: 0.4
+      Shaft Radius: 0.04
+  - Class: rviz_default_plugins/Grid
+    Name: Metric Grid (1 m)
+    Enabled: true
+    Value: true
+    Reference Frame: <Fixed Frame>
+    Cell Size: 1
+    Plane Cell Count: 40
+    Alpha: 0.25
+    Color: 85; 87; 83
+    Offset:
+      Z: -0.36
+  - Class: rviz_default_plugins/Axes
+    Name: World Axes
+    Enabled: true
+    Value: true
+    Reference Frame: <Fixed Frame>
+    Length: 0.5
+    Radius: 0.025
+  - Class: rviz_default_plugins/TF
+    Name: TF (diagnostic)
+    Enabled: true
+    Value: true
+  - Class: rviz_default_plugins/MarkerArray
+    Name: BEV / coverage / frontiers / viewpoints / FOV
+    Enabled: true
+    Value: true
+    Topic:
+      Value: /thermalnav/markers
+      Durability Policy: Transient Local
+    Namespaces:
+      camera_bev_grid: false
+      unknown_extent: false
+      camera_observed_history: false
+      near_field_inferred: true
+  - Class: rviz_default_plugins/Path
+    Name: Robot trajectory (raw 3D odometry)
+    Enabled: true
+    Value: true
+    Topic:
+      Value: /thermalnav/trajectory_3d
+      Durability Policy: Transient Local
+  - Class: rviz_default_plugins/RobotModel
+    Name: Go2
+    Enabled: true
+    Description Source: Topic
+    Description Topic:
+      Value: /thermalnav/robot_description
+      Durability Policy: Transient Local
+      Reliability Policy: Reliable
+    TF Prefix: robot0
+    Visual Enabled: true
+    Collision Enabled: false
+  - Class: rviz_default_plugins/PointCloud2
+    Name: Live LiDAR scan
+    Enabled: false
+    Topic:
+      Value: /robot0/lidar_points/points
+      Reliability Policy: Best Effort
+    Size (Pixels): 2
+    Style: Points
+    Position Transformer: XYZ
+    Color Transformer: AxisColor
+    Axis: Z
+    Decay Time: 0
+    Value: false
+  - Class: rviz_default_plugins/PointCloud2
+    Name: LIO registered scan
+    Enabled: true
+    Topic:
+      Value: /cloud_registered
+      Reliability Policy: Best Effort
+    Size (Pixels): 2
+    Style: Points
+    Position Transformer: XYZ
+    Color Transformer: AxisColor
+    Value: true
+  - Class: rviz_default_plugins/Image
+    Name: Left grayscale
+    Enabled: true
+    Topic:
+      Value: /robot0/thermal/left/gray
+      Reliability Policy: Best Effort
+  - Class: rviz_default_plugins/PointCloud2
+    Name: LIO registered map (display accumulation)
+    Enabled: true
+    Topic:
+      Value: /thermalnav/lio_registered_map
+      Durability Policy: Transient Local
+    Style: Points
+    Size (Pixels): 2
+    Position Transformer: XYZ
+    Color Transformer: FlatColor
+    Color: 145; 155; 165
+    Decay Time: 0
+  - Class: rviz_default_plugins/PointCloud2
+    Name: Camera projection on registered scan
+    Enabled: true
+    Topic:
+      Value: /thermalnav/camera_projected_cloud
+      Durability Policy: Transient Local
+    Style: Points
+    Size (Pixels): 2
+    Position Transformer: XYZ
+    Color Transformer: FlatColor
+    Color: 30; 255; 100
+    Decay Time: 0
+  - Class: rviz_default_plugins/Map
+    Name: Full geometry / live obstacles
+    Enabled: true
+    Topic:
+      Value: /thermalnav/bev
+      Durability Policy: Transient Local
+    Alpha: 1.0
+    Color Scheme: map
+  - Class: rviz_default_plugins/Pose
+    Name: Orientation (full quaternion)
+    Enabled: true
+    Topic:
+      Value: /thermalnav/orientation
+    Shape: Arrow
+    Color: 255; 80; 80
+    Shaft Length: 0.6
+    Shaft Radius: 0.025
+    Head Length: 0.18
+    Head Radius: 0.08
+  - Class: rviz_default_plugins/Axes
+    Name: Robot orientation axes
+    Enabled: true
+    Reference Frame: robot0/base
+    Length: 0.6
+    Radius: 0.025
+  - Class: rviz_default_plugins/Path
+    Name: Selected safe path
+    Enabled: true
+    Topic:
+      Value: /thermalnav/path
+      Durability Policy: Transient Local
+    Line Style: Lines
+    Line Width: 0.05
+    Color: 255; 210; 30
+  - Class: rviz_default_plugins/Image
+    Name: Right grayscale
+    Enabled: true
+    Topic:
+      Value: /robot0/thermal/right/gray
+      Reliability Policy: Best Effort
+  - Class: rviz_default_plugins/PointCloud2
+    Name: 3D Occupancy Voxels (optional source)
+    Enabled: false
+    Topic:
+      Value: /thermalnav/obstacle_voxels
+      Durability Policy: Transient Local
+    Style: Boxes
+    Size (m): 0.2
+    Position Transformer: XYZ
+    Color Transformer: AxisColor
+  - Class: rviz_default_plugins/PointCloud2
+    Name: Local LineFit ground (single scan)
+    Enabled: false
+    Topic:
+      Value: /thermalnav/ground_points
+      Durability Policy: Transient Local
+    Style: Points
+    Size (Pixels): 2
+    Position Transformer: XYZ
+    Color Transformer: FlatColor
+    Color: 40; 210; 80
+  - Class: rviz_default_plugins/PointCloud2
+    Name: Local LineFit non-ground (single scan)
+    Enabled: false
+    Topic:
+      Value: /thermalnav/nonground_points
+      Durability Policy: Transient Local
+    Style: Points
+    Size (Pixels): 2
+    Position Transformer: XYZ
+    Color Transformer: FlatColor
+    Color: 230; 50; 50
+  - Class: rviz_default_plugins/PointCloud2
+    Name: Uncertain returns
+    Enabled: false
+    Topic:
+      Value: /thermalnav/uncertain_points
+      Durability Policy: Transient Local
+    Style: Points
+    Size (Pixels): 2
+    Position Transformer: XYZ
+    Color Transformer: FlatColor
+    Color: 140; 140; 140
+  - Class: rviz_default_plugins/Image
+    Name: Thermal / hot-person candidates
+    Enabled: true
+    Topic:
+      Value: /thermalnav/thermal/detections_image
+      Reliability Policy: Best Effort
+    Normalize Range: true
+  - Class: rviz_default_plugins/Image
+    Name: Native thermal raw L16
+    Enabled: false
+    Topic:
+      Value: /robot0/thermal/image_raw
+      Reliability Policy: Best Effort
+  - Class: rviz_default_plugins/Map
+    Name: LineFit surface support (not nav Free)
+    Enabled: false
+    Topic:
+      Value: /thermalnav/ground_surface
+      Durability Policy: Transient Local
+    Alpha: 1.0
+    Color Scheme: map
+  - Class: rviz_default_plugins/Map
+    Name: Near-field inferred (not observed or nav Free)
+    Enabled: false
+    Topic:
+      Value: /thermalnav/camera_inferred
+      Durability Policy: Transient Local
+    Alpha: 0.4
+    Color Scheme: costmap
+  - Class: rviz_default_plugins/Image
+    Name: LiDAR Geometry BEV / Regions only here
+    Enabled: true
+    Topic:
+      Value: /thermalnav/lidar_bev_debug
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+      Depth: 1
+    Transport Hint: raw
+    Normalize Range: false
+  - Class: rviz_default_plugins/Image
+    Name: Thermal BEV / Coverage and Targets (no Regions)
+    Enabled: true
+    Topic:
+      Value: /thermalnav/thermal_bev_debug
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+      Depth: 1
+    Transport Hint: raw
+    Normalize Range: false
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 10
+      Pitch: 0.8
+      Yaw: 0.7
+      Focal Point:
+        X: 0
+        Y: 0
+        Z: 0
+      Target Frame: odom
+Window Geometry:
+  BEV thermal preview:
+    collapsed: true
+  Inspection Coverage:
+    collapsed: true
+  Stereo matches:
+    collapsed: true
+  Tool Properties:
+    collapsed: true
+  Selection:
+    collapsed: true
+  Width: 1500
+  Height: 950
+  Hide Left Dock: false
+  Hide Right Dock: false
