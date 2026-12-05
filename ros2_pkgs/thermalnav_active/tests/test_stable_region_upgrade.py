@@ -88,7 +88,7 @@ class MemoryContinuityTests(unittest.TestCase):
     return np.where(occ==0,37,0).astype(np.int32),{37:'rose2_observed_component'},changed
    def notify_portal(self):pass
   with tempfile.TemporaryDirectory() as directory:
-   cfg=config();cfg.update(region_segmentation_backend='rose2',rose2_bridge_directory=directory,stable_region_tracking_enabled=True,event_vlm_enabled=False)
+   cfg=config();cfg.update(region_segmentation_backend='rose2',rose2_bridge_directory=directory,stable_region_tracking_enabled=True)
    now=[10.];g=Grid(.2,60);g.log[10:40,10:40]=-3.;g.log[0,:]=3.;g.covered[10:40,10:40]=True;g.last_seen[g.covered]=10.;g.last_scan=10.;g.frames=1
    m=RegionExploration(cfg,lambda:now[0]);m.topology.segmenter=Proposals();reachable=g.safe(.38);m.update(g,reachable,[]);key=m.topology.at((20,20));m.memory[key].update(status='COMPLETED',completion_reason='measured_test_history');m.streak[key]=3
    m.targets={'TH1':dict(target_id='TH1',position=[*g.world((20,20)),1.],needs_inspection=False)};target=copy.deepcopy(m.targets);m.action_cells[20,20,3]=2;m.region_archive[key]=copy.deepcopy(m.memory[key])

@@ -55,7 +55,7 @@ class RoomMap:
                 for k in range(1,limit+1):
                     xx=x+sign*dx*k; yy=y+sign*dy*k
                     if not (0<=xx<occ.shape[1] and 0<=yy<occ.shape[0]):break
-                    value=occ[yy,xx]
+                    value=int(occ[yy,xx])
                     if value<0:break
                     if value==100:
                         # Ignore isolated occupied speckles as door jambs.

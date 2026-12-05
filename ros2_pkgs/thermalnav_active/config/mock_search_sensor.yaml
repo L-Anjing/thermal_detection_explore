@@ -1,0 +1,12 @@
+# TEST/SIM ONLY. Read by thermal_lidar_node, never copied into NBV configuration.
+seed: 7
+model: constant
+p_base: 0.8
+max_range_m: 7.0
+decay_length_m: 4.0
+miss_rate: 0.2
+failure_rate: 0.1
+drop_rate: 0.0
+position_noise_m: 0.2
+target_radius_m: 0.3
+target_center_height_m: 0.9

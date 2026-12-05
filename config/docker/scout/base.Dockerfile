@@ -5,6 +5,6 @@ RUN apt-get -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=30 -o Acquire::
  build-essential cmake python3-colcon-common-extensions libeigen3-dev \
  python3-numpy python3-scipy python3-opencv python3-yaml \
  ros-humble-ros-gz-sim ros-humble-ros-gz-bridge ros-humble-robot-state-publisher \
- ros-humble-cv-bridge ros-humble-vision-msgs ros-humble-message-filters ros-humble-sensor-msgs-py \
+ ros-humble-cv-bridge ros-humble-vision-msgs ros-humble-sensor-msgs-py \
  && rm -rf /var/lib/apt/lists/*
 LABEL org.opencontainers.image.title="ThermalNav SCOUT reusable ROS2/Gazebo dependencies"

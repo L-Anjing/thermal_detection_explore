@@ -2,10 +2,11 @@
 <package format="3">
   <name>thermalnav_demo</name>
   <version>0.3.0</version>
-  <description>DiffDrive monocular thermal LiDAR and NBV exploration workspace configuration.</description>
+  <description>SCOUT MINI monocular thermal LiDAR, RACER-inspired region coverage and asynchronous C++ NBV.</description>
   <maintainer email="li15933001767@163.com">L-Anjing</maintainer>
   <license>Apache-2.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>rosgraph_msgs</exec_depend>
   <exec_depend>thermalnav_active</exec_depend>
   <exec_depend>thermalnav_gazebo</exec_depend>
   <export><build_type>ament_cmake</build_type></export>

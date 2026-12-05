@@ -12,7 +12,7 @@ from navigation_control import wrap
 from stable_regions import StableRegions
 from region_exploration import RegionExploration
 from test_target_aware import config
-from test_multimodal_context import fork
+from test_room_manager import fork
 
 class EfficiencyRecoveryTests(unittest.TestCase):
  def test_recorded_heading_excursions_keep_safe_continuous_tracking(self):
@@ -63,7 +63,7 @@ class EfficiencyRecoveryTests(unittest.TestCase):
   self.assertEqual(t.portals[pid]['passed_count'],2);self.assertTrue(t.portals[pid]['observed'])
 
  def test_inspection_history_is_not_an_unbounded_active_todo_list(self):
-  cfg=config();cfg.update(efficiency_fix_enabled=True,event_vlm_enabled=False);now=[10.];g=Grid(.2,50);g.log[:]=-3.;m=RegionExploration(cfg,lambda:now[0]);m.grid=g;m.topology.labels=np.ones(g.log.shape,np.int32)
+  cfg=config();cfg.update(efficiency_fix_enabled=True);now=[10.];g=Grid(.2,50);g.log[:]=-3.;m=RegionExploration(cfg,lambda:now[0]);m.grid=g;m.topology.labels=np.ones(g.log.shape,np.int32)
   target=dict(target_id='T1',position=[*g.world((20,20)),.8],last_seen=10.,last_position_stamp=10.,needs_inspection=True,inspection_count=0)
   bearing=dict(target_id='T2',position=None,last_seen=10.,needs_inspection=True,inspection_count=0)
   for _ in range(10):m.set_targets([target,bearing],True)

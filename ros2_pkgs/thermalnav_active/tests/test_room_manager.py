@@ -114,3 +114,33 @@ class RoomTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+
+def fork():
+ from test_target_aware import config
+ from region_exploration import RegionExploration
+ from types import SimpleNamespace as S
+ cfg=config();cfg.update(region_by_region_enabled=True,region_logical_radius_m=0.)
+ g=Grid(.2,90,floor=0.);g.log[:]=3.;labels=np.zeros_like(g.log,np.int32)
+ for key,ys,xs in ((1,slice(32,58),slice(32,58)),(2,slice(61,88),slice(32,58)),(3,slice(32,58),slice(61,88)),(4,slice(2,29),slice(32,58)),(5,slice(32,58),slice(2,29))):g.log[ys,xs]=-3.;labels[ys,xs]=key
+ for ys,xs,key in ((slice(58,61),slice(41,49),2),(slice(41,49),slice(58,61),3),(slice(29,32),slice(41,49),4),(slice(41,49),slice(29,32),5)):g.log[ys,xs]=-3.;labels[ys,xs]=key
+ g.frames=1;g.last_scan=10.;g.covered[35:50,35:50]=True;g.last_seen[g.covered]=10.
+ m=RegionExploration(cfg,lambda:10.);m.grid=g;m.topology.labels=labels;m.topology.previous_occ=g.occupancy().copy();m.physical_region=1;m.last_presence=(44,44);m.start_cell=(44,44)
+ m.thermal_observation=dict(values=np.where(g.covered,0,-1).astype(np.int8),stamp=10.,frame_id='odom',resolution=g.res,origin=[g.origin,g.origin])
+ m.topology.rooms={k:dict(area_m2=float(np.count_nonzero(labels==k)*g.res**2),room_id=f'T{k:04d}',kind='measured_test_region',neighbors=[],region_version=1) for k in range(1,6)}
+ m.memory={k:dict(m.topology.rooms[k],region_id=f'T{k:04d}',status='ACTIVE' if k==1 else 'COMPLETED' if k==4 else 'UNEXPLORED' if k==2 else 'PARTIAL',thermal_coverage=.4,thermal_required_cells=100,thermal_covered_cells=40,pending_targets=[],frontier_ids=[],candidate_count=1,valid_observations=0,actual_new_m2=0.,reachable_cells=100) for k in range(1,6)}
+ portals=[]
+ for i,(neighbor,cell) in enumerate(((2,(44,59)),(3,(59,44)),(4,(44,30)),(5,(30,44))),1):
+  # All four doors have actual occupied jamb support. One is excluded as
+  # tentative/unavailable, and one leads to a completed region.
+  width=m.topology._wall_gap(g.occupancy(),cell,g.res)
+  assert width is not None
+  portals.append(dict(portal_id=f'P{i:03d}',rooms=[1,neighbor],cell=list(cell),kind='measured_geometric_neck',width_m=width,wall_supported=True,tentative=i==4,traversable=i!=4,passed_count=i-1,observed=True))
+ m.topology.portals=portals;m.topology.revision=1
+ safe=g.safe(.38)
+ from active_core import astar
+ m.groups={}
+ for key,cell,utility in ((1,(44,44),.4),(2,(44,70),.9),(3,(70,44),.88),(4,(44,20),.92),(5,(20,44),.93)):
+  path=astar((44,44),cell,safe)
+  m.groups[key]=[S(cell=cell,utility=utility,yaw=0.,action='MOVE',path=path,components={'expected_gain_m2':2.})]
+ return g,m

@@ -49,6 +49,8 @@ def predict_visibility(grid,pose,camera_views,max_range=7.,occ=None,cells_overri
     Known walls stop rays. Only the first unknown cell can contribute predicted
     gain. The output sets have no write path into Grid.covered/log/support.
     """
+    native=getattr(grid,'_nbv_native',None)
+    if native is not None and cells_override is None:return native.predict(pose,max_range)
     if occ is None:occ=grid.occupancy()
     unknown_border=(occ<0)&(cv2.dilate((occ==0).astype(np.uint8),cv2.getStructuringElement(cv2.MORPH_CROSS,(3,3)))>0)
     x,y,yaw,z=pose;C=np.array([[math.cos(yaw),-math.sin(yaw),0.],[math.sin(yaw),math.cos(yaw),0.],[0.,0.,1.]])
@@ -116,31 +118,79 @@ class NBVPlanner(Planner):
         self.metrics=dict(completed=0,effective_observations=0,verified_observations=0,effective_looks=0,verified_looks=0,zero_gain_actions=0,low_yield_actions=0,move_timeouts=0,look_timeouts=0,sensor_timeouts=0,failures=0,invalidations=0,cooldown_rejections=0,stagnations=0,motion_stalls=0,move_stalls=0,look_stalls=0)
 
     def plan_path(self,grid,start,goal,safe):
-        path=astar(start,goal,safe)
-        if path and self.cfg.get('smooth_navigation_enabled',False):
-            from path_navigation import smooth_path
-            path=smooth_path(grid,path,safe,self.cfg)
+        from path_navigation import smooth_path,route_safe
+        native=getattr(grid,'_nbv_native',None)
         pose=getattr(grid,'navigation_pose',None);model=getattr(grid,'footprint',None)
-        if path and model is not None and pose is not None and start==grid.cell(pose):
+        live=model is not None and pose is not None and start==grid.cell(pose)
+        limit=float(self.cfg.get('navigation_connector_max_m',2.))
+        if not math.isfinite(limit) or limit<=0:raise ValueError('navigation_connector_max_m must be positive')
+        self.path_diagnostic=dict(reason='grid_search_unreachable')
+        if live:
+            if not model.pose_free(grid,pose):
+                self.path_diagnostic=dict(reason='current_footprint_unsafe');return None
+            if not safe[start[1],start[0]]:
+                safe=safe.copy();safe[start[1],start[0]]=True
+            # Memoize only failed connectors under effectively identical inputs.
+            # Free/non-Free changes matter; log-odds/frame churn alone does not.
+            free=grid.log<=-.8
+            previous=getattr(self,'_failed_connection_context',None)
+            if (previous is None or math.dist(previous[0][:2],pose[:2])>=.002
+                    or abs(wrap(previous[0][2]-pose[2]))>=.005
+                    or previous[1]!=limit or not np.array_equal(previous[2],free)
+                    or not np.array_equal(previous[3],safe)):
+                self._failed_connection_context=(tuple(pose),limit,free.copy(),safe.copy());self._failed_connections=set()
+            if tuple(goal) in self._failed_connections:
+                self.path_diagnostic=dict(reason='connection_unexecutable',cached=True);return None
+        def search(a,b):
+            if native is not None:return native.path(a,b,safe)
+            if self.cfg.get('nbv_backend','python')=='cpp':
+                from cpp_nbv import library
+                return list(map(tuple,library().astar(a,b,np.asarray(safe,dtype=np.uint8))))
+            return astar(a,b,safe)
+        def checked_search(a,b):
+            path=search(a,b)
+            if not path or not self.cfg.get('smooth_navigation_enabled',False):return path
+            path=smooth_path(grid,path,safe,self.cfg)
+            return path if route_safe(path,safe) else None
+        path=checked_search(start,goal)
+        if path and live:
             anchor=((pose[0]-grid.origin)/grid.res-.5,(pose[1]-grid.origin)/grid.res-.5)
             path=list(path);path[0]=anchor
-            if not model.mask(grid)[start[1],start[0]] and len(path)>1:
-                # Only a sub-cell start mismatch: search a bounded measured-Free
-                # forward connector, rather than moving back to the grid centre.
-                choices=[path]
-                for distance in (.4,.8,1.2):
-                    for lateral in (0.,grid.res,-grid.res):
-                        c=grid.cell((pose[0]+distance*math.cos(pose[2])-lateral*math.sin(pose[2]),pose[1]+distance*math.sin(pose[2])+lateral*math.cos(pose[2])))
-                        if not grid.inside(c) or not safe[c[1],c[0]]:continue
-                        tail=astar(c,goal,safe)
-                        if not tail:continue
-                        from path_navigation import smooth_path
-                        tail=smooth_path(grid,tail,safe,self.cfg) if self.cfg.get('smooth_navigation_enabled',False) else tail
-                        choices.append([anchor,*tail])
-                for candidate in choices:
-                    a,b=grid.world(candidate[-2]),grid.world(candidate[-1]);heading=math.atan2(b[1]-a[1],b[0]-a[0])
-                    if model.route_free(grid,candidate,pose,heading):return candidate
+            def certified(candidate):
+                a,b=grid.world(candidate[-2]),grid.world(candidate[-1]);heading=math.atan2(b[1]-a[1],b[0]-a[0])
+                return model.route_free(grid,candidate,pose,heading)
+            if len(path)>1 and not certified(path):
+                def cost(candidate):
+                    points=np.array([grid.world(c) for c in candidate]);delta=np.diff(points,axis=0)
+                    headings=np.arctan2(delta[:,1],delta[:,0]);turns=np.abs((np.diff(headings)+math.pi)%(2*math.pi)-math.pi).sum()
+                    first=float(headings[0]);gap=0.
+                    samples=[(*((points[0]+points[1])/2),first),(*points[1],first)]
+                    for extra in (.02,.05,.1):
+                        if all(model.pose_free(grid,q,extra=extra) for q in samples):gap=extra
+                        else:break
+                    return float(np.linalg.norm(delta,axis=1).sum())+.35*abs(wrap(first-pose[2]))+.15*turns+.05/(.05+gap)
+                distances=list(np.arange(.4,limit+1e-8,.4))
+                if not distances or distances[-1]<limit-1e-8:distances.append(limit)
+                for expanded in (False,True):
+                    choices=[];seen=set()
+                    for distance in distances:
+                        if (distance>1.2+1e-8)!=expanded:continue
+                        for lateral in (0.,grid.res,-grid.res):
+                            c=grid.cell((pose[0]+distance*math.cos(pose[2])-lateral*math.sin(pose[2]),pose[1]+distance*math.sin(pose[2])+lateral*math.cos(pose[2])))
+                            if c in seen or not grid.inside(c) or not safe[c[1],c[0]]:continue
+                            seen.add(c);tail=checked_search(c,goal)
+                            if not tail:continue
+                            candidate=[anchor,*tail]
+                            if certified(candidate):choices.append(candidate)
+                    if choices:
+                        selected=min(choices,key=cost)
+                        self.path_diagnostic=dict(reason='expanded_connection' if expanded else 'local_connection',connector_m=math.dist(grid.world(selected[0]),grid.world(selected[1])))
+                        return selected
+                if len(self._failed_connections)>=128:self._failed_connections.clear()
+                self._failed_connections.add(tuple(goal))
+                self.path_diagnostic=dict(reason='connection_unexecutable',max_connector_m=limit,cached=False)
                 return None
+        if path:self.path_diagnostic=dict(reason='reference_path_valid')
         return path
 
     def key(self, v):
@@ -437,6 +487,8 @@ class NBVPlanner(Planner):
         return area >= self.cfg['min_gain_m2'] and (v.action == 'LOOK' or area >= self.cfg['min_move_gain_m2']) and (area / seconds >= self.cfg['min_gain_per_second']) and (utility > self.cfg['min_score'])
 
     def _yaws(self,grid,c,pose,cluster,views,occ):
+        native=getattr(grid,'_nbv_native',None)
+        if native is not None:return native.engine.generate_yaws(c,tuple(pose),cluster.tolist() if cluster is not None else [],self.cfg['max_look_yaws'],self.cfg['move_yaws_per_position'])
         wx,wy=grid.world(c)
         widths=[2*math.atan(v[3]/(2*v[2][0,0])) for v in views]
         fov=max(.1,min(widths));n=min(self.cfg['max_look_yaws'],max(4,math.ceil(2*math.pi/(.8*fov))))
@@ -599,78 +651,108 @@ class NBVPlanner(Planner):
         if now<self.stalled_until:return stop('STALLED','bounded pause after repeated actions with no actual new coverage')
         count,labels=cv2.connectedComponents(safe.astype(np.uint8),8);reachable=labels==labels[start[1],start[0]]
         clearance=cv2.distanceTransform((occ==0).astype(np.uint8),cv2.DIST_L2,5)*grid.res
-        clusters=frontier_clusters(occ,self.cfg['min_cluster_cells'])
+        native=getattr(grid,'_nbv_native',None)
+        candidate_generation_started=time.perf_counter()
+        clusters=[np.asarray(c,dtype=int) for c in native.engine.frontier_clusters(self.cfg['min_cluster_cells'])] if native is not None else frontier_clusters(occ,self.cfg['min_cluster_cells'])
         clusters.sort(key=lambda a:float(np.linalg.norm(a-np.array(start),axis=1).min()))
         room_manager=getattr(self,'room_manager',None)
         if room_manager:room_manager.update(grid,reachable,clusters)
-        positions=[];reachable_frontiers=0
-        for i,cluster in enumerate(clusters):
-            mask=np.zeros(occ.shape,np.uint8);mask[cluster[:,1],cluster[:,0]]=1
-            r=math.ceil(self.cfg['approach_distance']/grid.res)
-            approach=reachable&(cv2.dilate(mask,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(2*r+1,2*r+1)))>0)
-            if not approach.any():continue
-            reachable_frontiers+=1
-            if i>=self.cfg['max_clusters'] or len(positions)>=self.cfg['max_positions']:continue
-            choices=[(int(x),int(y)) for y,x in np.argwhere(approach) if math.dist((x,y),start)*grid.res>=.8]
-            center=np.mean(cluster,axis=0)
-            choices.sort(key=lambda c:math.dist(c,start)+.3*math.dist(c,center))
-            taken=[]
-            for c in choices:
-                if any(math.dist(c,other)*grid.res<self.cfg['position_separation'] for other,_ in positions):continue
-                positions.append((c,cluster));taken.append(c)
-                if len(taken)>=self.cfg['positions_per_cluster']:break
-        # Already mapped but unobserved space also deserves viewpoints, even
-        # when it has no geometry frontier. Sampling never invents Free.
-        remaining=np.argwhere(reachable&~grid.covered)
-        remaining=remaining[np.argsort(np.linalg.norm(remaining-np.array(start[::-1]),axis=1))]
-        for y,x in remaining:
-            c=(int(x),int(y))
-            if len(positions)>=self.cfg['max_positions']:break
-            if x%5 or y%5 or math.dist(c,start)*grid.res<.8:continue
-            if any(math.dist(c,other)*grid.res<self.cfg['position_separation'] for other,_ in positions):continue
-            positions.append((c,None))
-        positions=([(start,None)] if turn_safe[start[1],start[0]] else [])+positions[:self.cfg['max_positions']]
-        if self.hierarchical:
-            # Retain a representative in each reachable metric patch instead
-            # of exhausting the budget on the nearest few cells of one ring.
-            by_region={}
-            ys,xs=np.where(reachable&goal_safe)
-            for x,y in zip(xs,ys):
+        native=getattr(grid,'_nbv_native',None)
+        if native is not None:
+            proposals,reachable_frontiers=native.engine.generate_positions(start,reachable,goal_safe,[c.tolist() for c in clusters],self.cfg,self.hierarchical,bool(turn_safe[start[1],start[0]]),self.region_memory.active or (999999,999999))
+            positions=[(tuple(c),clusters[i] if i>=0 else None) for c,i in proposals]
+        else:
+            positions=[];reachable_frontiers=0
+            for i,cluster in enumerate(clusters):
+                mask=np.zeros(occ.shape,np.uint8);mask[cluster[:,1],cluster[:,0]]=1
+                r=math.ceil(self.cfg['approach_distance']/grid.res)
+                approach=reachable&(cv2.dilate(mask,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(2*r+1,2*r+1)))>0)
+                if not approach.any():continue
+                reachable_frontiers+=1
+                if i>=self.cfg['max_clusters'] or len(positions)>=self.cfg['max_positions']:continue
+                choices=[(int(x),int(y)) for y,x in np.argwhere(approach) if math.dist((x,y),start)*grid.res>=.8]
+                center=np.mean(cluster,axis=0)
+                choices.sort(key=lambda c:math.dist(c,start)+.3*math.dist(c,center))
+                taken=[]
+                for c in choices:
+                    if any(math.dist(c,other)*grid.res<self.cfg['position_separation'] for other,_ in positions):continue
+                    positions.append((c,cluster));taken.append(c)
+                    if len(taken)>=self.cfg['positions_per_cluster']:break
+            # Already mapped but unobserved space also deserves viewpoints, even
+            # when it has no geometry frontier. Sampling never invents Free.
+            remaining=np.argwhere(reachable&~grid.covered)
+            remaining=remaining[np.argsort(np.linalg.norm(remaining-np.array(start[::-1]),axis=1))]
+            for y,x in remaining:
                 c=(int(x),int(y))
-                if x%4 or y%4 or math.dist(c,start)*grid.res<.8:continue
-                by_region.setdefault(self.region_memory.region_id(grid.world(c)),[]).append((c,None))
-            for c,cluster in reversed(positions):
-                if c!=start and goal_safe[c[1],c[0]]:by_region.setdefault(self.region_memory.region_id(grid.world(c)),[]).insert(0,(c,cluster))
-            for key,choices in by_region.items():
-                unique={c:cluster for c,cluster in choices}
-                by_region[key]=sorted(unique.items(),key=lambda q:math.dist(q[0],start))
-            keys=sorted(by_region,key=lambda key:(key!=self.region_memory.active,math.dist(by_region[key][0][0],start)))
-            chosen=[]
-            for index in range(2):
-                for key in keys:
-                    choices=[q for q in by_region[key] if all(math.dist(q[0],old[0])*grid.res>=self.cfg['position_separation'] for old in chosen)]
-                    if not choices:continue
-                    c,cluster=choices[0]
-                    if cluster is None and clusters:cluster=min(clusters,key=lambda a:float(np.linalg.norm(a-np.array(c),axis=1).min()))
-                    chosen.append((c,cluster))
+                if len(positions)>=self.cfg['max_positions']:break
+                if x%5 or y%5 or math.dist(c,start)*grid.res<.8:continue
+                if any(math.dist(c,other)*grid.res<self.cfg['position_separation'] for other,_ in positions):continue
+                positions.append((c,None))
+            positions=([(start,None)] if turn_safe[start[1],start[0]] else [])+positions[:self.cfg['max_positions']]
+            if self.hierarchical:
+                # Retain a representative in each reachable metric patch instead
+                # of exhausting the budget on the nearest few cells of one ring.
+                by_region={}
+                ys,xs=np.where(reachable&goal_safe)
+                for x,y in zip(xs,ys):
+                    c=(int(x),int(y))
+                    if x%4 or y%4 or math.dist(c,start)*grid.res<.8:continue
+                    by_region.setdefault(self.region_memory.region_id(grid.world(c)),[]).append((c,None))
+                for c,cluster in reversed(positions):
+                    if c!=start and goal_safe[c[1],c[0]]:by_region.setdefault(self.region_memory.region_id(grid.world(c)),[]).insert(0,(c,cluster))
+                for key,choices in by_region.items():
+                    unique={c:cluster for c,cluster in choices}
+                    by_region[key]=sorted(unique.items(),key=lambda q:math.dist(q[0],start))
+                keys=sorted(by_region,key=lambda key:(key!=self.region_memory.active,math.dist(by_region[key][0][0],start)))
+                chosen=[]
+                for index in range(2):
+                    for key in keys:
+                        choices=[q for q in by_region[key] if all(math.dist(q[0],old[0])*grid.res>=self.cfg['position_separation'] for old in chosen)]
+                        if not choices:continue
+                        c,cluster=choices[0]
+                        if cluster is None and clusters:cluster=min(clusters,key=lambda a:float(np.linalg.norm(a-np.array(c),axis=1).min()))
+                        chosen.append((c,cluster))
+                        if len(chosen)>=self.cfg['max_positions']:break
                     if len(chosen)>=self.cfg['max_positions']:break
-                if len(chosen)>=self.cfg['max_positions']:break
-            positions=([(start,None)] if goal_safe[start[1],start[0]] else [])+chosen
+                positions=([(start,None)] if goal_safe[start[1],start[0]] else [])+chosen
         if room_manager:positions=room_manager.extra_positions(grid,pose,reachable,goal_safe,positions)
+        self.details['candidate_generation_ms']=(time.perf_counter()-candidate_generation_started)*1000.
         # Same A* implementation, using additional upper-level execution room
         # where the start permits it; the original footprint safety stays intact.
         route_safe=goal_safe if self.hierarchical and goal_safe[start[1],start[0]] else safe
         cooled=0;rejected=0;potential=0;all_known=set();filters={};best_rejected=[]
+        native=getattr(grid,'_nbv_native',None);prepared={}
+        if native is not None:
+            from thermal_centric import adaptive_samples
+            groups=[]
+            for c,cluster in positions:
+                path=self.plan_path(grid,start,c,route_safe)
+                if not path and route_safe is not safe:path=self.plan_path(grid,start,c,safe)
+                yaws=self._yaws(grid,c,pose,cluster,camera_views,occ)
+                prepared[c]=(path,yaws,dict(self.path_diagnostic))
+                if not path or not goal_safe[c[1],c[0]]:continue
+                samples=[self.observation_pose(grid,pose,c,yaw) for yaw in yaws]
+                if self.cfg.get('transit_observations',True):
+                    samples += [self.observation_pose_xy(grid,pose,*xy,yaw) for xy,yaw,_ in adaptive_samples(grid,path,self.cfg)]
+                groups.append(samples)
+            native.prefetch(groups,self.cfg['observation_range'])
         def evaluate(c,cluster,source):
             nonlocal cooled,rejected,potential,all_known
-            path=self.plan_path(grid,start,c,route_safe)
+            if native is not None:native.check_cancelled()
+            if source=='regional' and c in prepared:
+                path=prepared[c][0];self.path_diagnostic=dict(prepared[c][2])
+            else:path=self.plan_path(grid,start,c,route_safe)
             if not path and route_safe is not safe:path=self.plan_path(grid,start,c,safe)
-            if not path:rejected+=1;filters['path_unreachable']=filters.get('path_unreachable',0)+1;return
+            if not path:
+                rejected+=1;filters['path_unreachable']=filters.get('path_unreachable',0)+1
+                reason=getattr(self,'path_diagnostic',{}).get('reason','grid_search_unreachable')
+                filters[reason]=filters.get(reason,0)+1
+                return
             if not goal_safe[c[1],c[0]]:rejected+=1;filters['goal_clearance']=filters.get('goal_clearance',0)+1;return
             if self.hierarchical and self.entry_blocked(grid,pose,path):
                 filters['entry_motion_cooldown']=filters.get('entry_motion_cooldown',0)+1;return
             transit=self.transit_visibility(grid,pose,path,camera_views,occ)
-            yaws=self._yaws(grid,c,pose,cluster,camera_views,occ)
+            yaws=prepared[c][1] if source=='regional' and c in prepared else self._yaws(grid,c,pose,cluster,camera_views,occ)
             if source=='frontier_search':yaws+=self.residual_yaws(grid,c,occ)
             seen=set()
             for yaw in yaws:

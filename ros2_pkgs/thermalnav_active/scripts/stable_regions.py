@@ -21,6 +21,10 @@ class StableRegions:
         k=self.next_id;self.next_id+=1;return k
     def expand(self,occ):
         if self.labels is None:self.labels=np.zeros_like(occ,np.int32)
+        if self.cfg.get('nbv_backend','python')=='cpp':
+            from cpp_nbv import library
+            np.copyto(self.labels,library().expand_regions(self.labels,np.asarray(occ==0,dtype=np.uint8)))
+            return self.labels
         self.labels[occ!=0]=0
         # Grow only into measured Free adjacent to an existing stable region.
         # No propagation through occupied/unknown, and no invented navigation Free.
@@ -44,14 +48,16 @@ class StableRegions:
         result=proposal.copy();kinds=dict(kinds);blocked=set();reasons=Counter()
         dilate=lambda m:cv2.dilate(m.astype(np.uint8),np.ones((5,5),np.uint8)).astype(bool)
         ids=list(map(int,np.unique(before[before>0])));masks={k:before==k for k in ids}
+        areas={k:int(mask.sum()) for k,mask in masks.items()};intersections={}
         for old,mask in masks.items():
             raw,count=np.unique(proposal[mask],return_counts=True)
-            children={int(k) for k,n in zip(raw,count) if k>0 and n>=max(3,.15*mask.sum())}
+            intersections[old]={int(k):int(n) for k,n in zip(raw,count) if k>0}
+            children={int(k) for k,n in zip(raw,count) if k>0 and n>=max(3,.15*areas[old])}
             confirmed=self.records.get(old,{}).get('kind','').startswith('rose2')
             if len(children)>1 and confirmed and not any(a in children and b in children for a,b in physical_pairs) and np.count_nonzero(added&dilate(mask))<3:
                 blocked.add(old);reasons['unsupported_open_space_split']+=1
         for raw in np.unique(proposal[proposal>0]):
-            parents={k for k,m in masks.items() if np.count_nonzero(m&(proposal==raw))>=max(3,.15*m.sum())}
+            parents={k for k in masks if intersections[k].get(int(raw),0)>=max(3,.15*areas[k])}
             if len(parents)<2:continue
             protected=any(p.get('active') and p.get('wall_supported') and set(p['rooms'])<=parents for p in self.portals.values())
             if protected:
@@ -73,18 +79,34 @@ class StableRegions:
         for k in map(int,np.unique(current[current>0])):
             self.masks[k]=current==k
             if k not in old_ids:old_ids.append(k)
+        # Areas/centroids are invariant throughout one association. Repeating
+        # full-map reductions inside each old/new pair stalls the ROS owner.
+        old_areas={k:int(self.masks[k].sum()) for k in old_ids}
+        new_areas={k:int(new_masks[k].sum()) for k in raw_ids}
+        old_centers={}
         overlap=np.zeros((len(raw_ids),len(old_ids)),float);scores=overlap.copy()
+        raw_index={k:i for i,k in enumerate(raw_ids)}
+        # One scan per old mask counts ALL proposal labels. Pairwise full-map
+        # intersections otherwise grow as old_regions * new_regions * cells.
+        for j,old in enumerate(old_ids):
+            labels,counts=np.unique(proposal[self.masks[old]],return_counts=True)
+            for label,count in zip(labels,counts):
+                i=raw_index.get(int(label))
+                if i is not None:overlap[i,j]=int(count)
         for i,k in enumerate(raw_ids):
             new=new_masks[k];ny,nx=np.where(new)
             for j,old in enumerate(old_ids):
-                mask=self.masks[old];inter=int(np.count_nonzero(mask&new));overlap[i,j]=inter
+                mask=self.masks[old];inter=int(overlap[i,j])
                 if inter<3:continue
-                retention=inter/max(1,mask.sum());iou=inter/max(1,np.count_nonzero(mask|new))
+                retention=inter/max(1,old_areas[old]);iou=inter/max(1,old_areas[old]+new_areas[k]-inter)
                 if max(retention,iou)<self.cfg.get('region_association_min_overlap',.2):continue
-                oy,ox=np.where(mask);distance=math.hypot(nx.mean()-ox.mean(),ny.mean()-oy.mean())
-                scores[i,j]=iou+.6*retention+.2*inter/max(1,new.sum())+.03/(1+distance)
-        split_old=[j for j in range(len(old_ids)) if sum(overlap[i,j]>=max(3,.15*self.masks[old_ids[j]].sum()) for i in range(len(raw_ids)))>1]
-        merge_new=[i for i in range(len(raw_ids)) if sum(overlap[i,j]>=max(3,.15*self.masks[old_ids[j]].sum()) for j in range(len(old_ids)))>1]
+                if old not in old_centers:
+                    oy,ox=np.where(mask);old_centers[old]=(ox.mean(),oy.mean())
+                ox,oy=old_centers[old];distance=math.hypot(nx.mean()-ox,ny.mean()-oy)
+                scores[i,j]=iou+.6*retention+.2*inter/max(1,new_areas[k])+.03/(1+distance)
+        thresholds={k:max(3,.15*old_areas[k]) for k in old_ids}
+        split_old=[j for j in range(len(old_ids)) if sum(overlap[i,j]>=thresholds[old_ids[j]] for i in range(len(raw_ids)))>1]
+        merge_new=[i for i in range(len(raw_ids)) if sum(overlap[i,j]>=thresholds[old_ids[j]] for j in range(len(old_ids)))>1]
         # Provisional cold-start components may be consolidated by repeated
         # ROSE2 proposals. Confirmed regions need relevant physical evidence;
         # an unrelated wall change elsewhere must never justify their topology.
@@ -96,11 +118,11 @@ class StableRegions:
         justified=True
         for j in split_old:
             if not confirmed(j):continue
-            children={raw_ids[i] for i in range(len(raw_ids)) if overlap[i,j]>=max(3,.15*self.masks[old_ids[j]].sum())}
+            children={raw_ids[i] for i in range(len(raw_ids)) if overlap[i,j]>=thresholds[old_ids[j]]}
             physical=any(a in children and b in children for a,b in physical_pairs)
             justified &= physical or np.count_nonzero(added_wall&dilate(self.masks[old_ids[j]]))>=3
         for i in merge_new:
-            parents=[j for j in range(len(old_ids)) if overlap[i,j]>=max(3,.15*self.masks[old_ids[j]].sum())]
+            parents=[j for j in range(len(old_ids)) if overlap[i,j]>=thresholds[old_ids[j]]]
             if not any(confirmed(j) for j in parents):continue
             near=sum(dilate(self.masks[old_ids[j]]).astype(np.int16) for j in parents)
             protected=any(p.get('active') and p.get('wall_supported') and set(p['rooms'])<={old_ids[j] for j in parents} for p in self.portals.values())
@@ -196,7 +218,7 @@ class StableRegions:
                 if physical:self.next_portal+=1
                 else:self.next_logical+=1
             old=self.portals.get(pid,{});count=old.get('stable_observations',0)+int(old.get('scan_frame')!=frame)
-            p.update(active=True,portal_id=pid,wall_supported=physical,stable_observations=count,tentative=count<self.cfg.get('region_portal_observations',3),last_updated=stamp,scan_frame=frame,passed_count=old.get('passed_count',0),observed=old.get('observed',False),connects_unknown=False)
+            p.update(active=True,portal_id=pid,wall_supported=physical,stable_observations=count,tentative=count<self.cfg.get('region_portal_observations',3),last_updated=stamp,scan_frame=frame,passed_count=old.get('passed_count',0),observed=old.get('observed',False),last_direction=old.get('last_direction'),last_passed_at=old.get('last_passed_at'),connects_unknown=False)
             self.portals[pid]=p;used.add(pid);result.append(p)
         return result
 

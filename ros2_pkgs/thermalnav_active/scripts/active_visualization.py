@@ -1,5 +1,6 @@
 """Read-only RViz outputs; persistent camera BEV is separate from navigation."""
 import math
+from collections import OrderedDict
 import copy
 from array import array
 import time
@@ -8,12 +9,47 @@ import numpy as np
 from std_msgs.msg import String, ColorRGBA
 from geometry_msgs.msg import Point, PoseStamped
 from nav_msgs.msg import Path, OccupancyGrid
-from sensor_msgs.msg import PointCloud2, PointField
+from sensor_msgs.msg import PointCloud2, PointField, Image
 from visualization_msgs.msg import Marker, MarkerArray
 from rclpy.qos import QoSProfile, DurabilityPolicy
 from active_core import line_safe
 from ground_surface import SurfaceMap
 from region_markers import region_markers
+
+
+def overlay_marker(source):
+    # Points/colors are read-only until immediate ROS serialization. Copy only
+    # metadata the overlay changes, not tens of thousands of Point objects.
+    result=copy.copy(source)
+    result.scale=copy.copy(source.scale);result.color=copy.copy(source.color)
+    result.lifetime=copy.copy(source.lifetime)
+    return result
+
+
+def cached_cell_points(visual,grid,namespace,cells,z):
+    # Geometry is immutable for one grid transform. Bound the cache by current
+    # grid dimensions and namespace; map resets/height changes replace it.
+    cache=getattr(visual,'cell_point_cache',None)
+    if cache is None:cache={};visual.cell_point_cache=cache
+    token=(grid.size,grid.res,grid.origin,z)
+    old=cache.get(namespace)
+    table=old[1] if old is not None and old[0]==token else {}
+    points=[]
+    for cell in cells:
+        point=table.get(cell)
+        if point is None:point=visual.point(*grid.world(cell),z);table[cell]=point
+        points.append(point)
+    cache[namespace]=(token,table)
+    return points
+
+
+def voxel_debug_points(grid):
+    """Read-only display packing; identical order/heights without per-point NumPy calls."""
+    keys=[key for key,evidence in grid.obstacle_voxels.items() if evidence>=.8]
+    if not keys:return np.empty((0,3))
+    bins=np.asarray(keys,dtype=float);xy=grid.origin+(bins[:,:2]+.5)*grid.res
+    z=grid.ground.ground_z(xy[:,0],xy[:,1])+(bins[:,2]+.5)*.1/grid.ground.normal[2]
+    return np.column_stack((xy,z))
 
 
 def project_scan(points, origin, R, K, width, height, max_range=7.):
@@ -49,7 +85,7 @@ def display_candidates(candidates, safe, limit=10):
 
 class ActiveVisualization:
     def __init__(self,node):
-        self.node=node;self.scan=None;self.voxels={};self.projected=[];self.frusta={}
+        self.node=node;self.scan=None;self.voxels=OrderedDict();self.projected=[];self.frusta={}
         self.surface=SurfaceMap(node.grid)
         self.camera_seen=np.zeros(node.grid.log.shape,bool)
         self.near_field_stats=dict(enabled=False)
@@ -67,7 +103,9 @@ class ActiveVisualization:
         self.inferred_map=node.create_publisher(OccupancyGrid,'/thermalnav/camera_inferred',retained)
         self.markers=node.create_publisher(MarkerArray,'/thermalnav/markers',retained)
         self.main_markers=node.create_publisher(MarkerArray,'/thermalnav/exploration_markers',retained)
-        self.room_debug=node.create_publisher(MarkerArray,'/thermalnav/room_debug',retained)
+        self.async_regions=bool(getattr(getattr(node,'planner',None),'cfg',{}).get('nbv_async',False))
+        self.room_debug=node.create_publisher(MarkerArray,'/thermalnav/region_metadata' if self.async_regions else '/thermalnav/room_debug',retained)
+        self.region_labels=node.create_publisher(Image,'/thermalnav/region_labels',retained) if self.async_regions else None
         self.trajectory=node.create_publisher(Path,'/thermalnav/trajectory',retained)
         self.trajectory_3d=node.create_publisher(Path,'/thermalnav/trajectory_3d',retained)
         self.orientation=node.create_publisher(PoseStamped,'/thermalnav/orientation',10)
@@ -95,8 +133,8 @@ class ActiveVisualization:
         # Bounded display-only accumulation: never used as clearing rays.
         key=np.floor(points/.15).astype(np.int32)
         _,idx=np.unique(key,axis=0,return_index=True)
-        for i in idx:self.voxels[tuple(key[i])]=points[i]
-        while len(self.voxels)>80000:self.voxels.pop(next(iter(self.voxels)))
+        for i in idx:self.voxels[tuple(key[i])]=points[i].copy()
+        while len(self.voxels)>80000:self.voxels.popitem(last=False)
 
     def on_pair(self,transforms,commit=True):
         if self.scan is None:return
@@ -152,8 +190,15 @@ class ActiveVisualization:
         if self.trajectory_3d.get_subscription_count():
             path.poses=self.trace;self.trajectory_3d.publish(path)
         planar=Path();planar.header=path.header
-        planar.poses=copy.deepcopy(self.trace)
-        for pose in planar.poses:pose.pose.position.z=self.node.grid.floor+.14
+        height=self.node.grid.floor+.14;previous=getattr(self,'planar_cache',{});current={};poses=[]
+        for source in self.trace:
+            item=previous.get(id(source))
+            if item is None or item[0] is not source or item[1]!=height:
+                projected=copy.copy(source);projected.pose=copy.copy(source.pose)
+                projected.pose.position=copy.copy(source.pose.position);projected.pose.position.z=height
+                item=(source,height,projected)
+            current[id(source)]=item;poses.append(item[2])
+        self.planar_cache=current;planar.poses=poses
         self.trajectory.publish(planar)
 
     def publish_camera_map(self,stamp):
@@ -179,13 +224,17 @@ class ActiveVisualization:
         if not self.room_debug.get_subscription_count():return
         current=getattr(self.node,'current',None)
         self.room_debug.publish(region_markers(self.node.grid,manager,now,self.node.frame,
-            destination=None if current is None else current.cell))
+            destination=None if current is None else current.cell,geometry=not getattr(self,'async_regions',False)))
+        if getattr(self,'async_regions',False) and manager is not None and manager.topology.labels is not None:
+            g=self.node.grid;image=Image();image.header.frame_id=self.node.frame;image.header.stamp=now
+            image.height=image.width=g.size;image.encoding='32SC1';image.is_bigendian=False;image.step=4*g.size
+            image.data=array('B',np.where(g.log<=-.8,manager.topology.labels,0).astype('<i4').tobytes());self.region_labels.publish(image)
 
     def publish(self):
         n=self.node;g=n.grid
         debug=self.markers.get_subscription_count()>0
         main_layers={'camera_observed_history','observed_history','candidates','selected','selected_orientation','selected_frontier'}
-        msg=MarkerArray();ids=set();now=n.get_clock().now().to_msg()
+        msg=MarkerArray();ids=set();now=getattr(n,'publication_stamp',None) or n.get_clock().now().to_msg()
         self.publish_rooms(now)
         def marker(ns,kind,color,id=0):
             m=Marker();m.header.frame_id=n.frame;m.header.stamp=now;m.ns=ns;m.id=id
@@ -194,26 +243,30 @@ class ActiveVisualization:
             msg.markers.append(m);ids.add((ns,id));return m
         def points(ns,kind,cells,color,size,z):
             m=marker(ns,kind,color);m.scale.x=m.scale.y=m.scale.z=size
-            m.points=[self.point(*g.world(c),z) for c in cells] if debug or ns in main_layers else [];return m
+            if debug or ns in main_layers:
+                m.points=cached_cell_points(self,g,ns,cells,z) if ns in ('camera_bev_grid','observed_history','camera_observed_history') else [self.point(*g.world(c),z) for c in cells]
+            else:m.points=[]
+            return m
         self.refresh_camera_history()
         background=marker('unknown_extent',Marker.CUBE,(.5,.5,.5))
         background.pose.position=self.point(0.,0.,g.floor-.05)
         background.scale.x=background.scale.y=g.size*g.res;background.scale.z=.004;background.color.a=.18
         hy,hx=np.where(self.camera_history>=0)
-        raster=points('camera_bev_grid',Marker.CUBE_LIST,list(zip(hx.tolist(),hy.tolist())),(.9,.9,.9),g.res,g.floor+.015)
+        raster=points('camera_bev_grid',Marker.CUBE_LIST,zip(hx.tolist(),hy.tolist()),(.9,.9,.9),g.res,g.floor+.015)
         raster.scale.z=.008
-        raster.colors=[ColorRGBA(r=.12,g=.12,b=.12,a=1.) if self.camera_history[y,x]==100 else ColorRGBA(r=.9,g=.9,b=.9,a=1.) for x,y in zip(hx,hy)] if debug else []
+        if not hasattr(self,'history_colors'):self.history_colors=(ColorRGBA(r=.12,g=.12,b=.12,a=1.),ColorRGBA(r=.9,g=.9,b=.9,a=1.))
+        raster.colors=[self.history_colors[0] if self.camera_history[y,x]==100 else self.history_colors[1] for x,y in zip(hx,hy)] if debug else []
         occ=g.occupancy();neighbor=cv2.dilate((occ<0).astype(np.uint8),np.ones((3,3),np.uint8))
         y,x=np.where((occ==0)&(neighbor>0));frontier=list(zip(x.tolist(),y.tolist()))
         points('raw_frontier_boundary',Marker.POINTS,frontier,(1.,.45,.1),g.res*.8,g.floor+.06)
         cy,cx=np.where(g.covered)
-        observed=points('observed_history',Marker.CUBE_LIST,list(zip(cx.tolist(),cy.tolist())),(.15,.7,.35),g.res*.95,g.floor+.08)
+        observed=points('observed_history',Marker.CUBE_LIST,zip(cx.tolist(),cy.tolist()),(.15,.7,.35),g.res*.95,g.floor+.08)
         observed.scale.z=.012;observed.color.a=.32
         oy,ox=np.where(g.covered&(occ==100))
         obstacle=points('observed_live_obstacles',Marker.CUBE_LIST,list(zip(ox.tolist(),oy.tolist())),(1.,.15,.1),g.res*.95,g.floor+.12)
         obstacle.scale.z=.03
         sy,sx=np.where(self.camera_seen&(self.camera_history<0))
-        uncertain_seen=points('camera_observed_history',Marker.CUBE_LIST,list(zip(sx.tolist(),sy.tolist())),(.15,.65,.65),g.res*.98,g.floor+.06)
+        uncertain_seen=points('camera_observed_history',Marker.CUBE_LIST,zip(sx.tolist(),sy.tolist()),(.15,.65,.65),g.res*.98,g.floor+.06)
         uncertain_seen.scale.z=.008;uncertain_seen.color.a=.22
         # on_pair already requires measured anchors and a supported surface or
         # a confident ground plane. Requiring a measured height here would erase
@@ -272,7 +325,7 @@ class ActiveVisualization:
         for source in msg.markers:
             if source.action!=Marker.ADD or source.ns not in ('camera_observed_history','observed_history','candidates','selected','selected_orientation','selected_frontier'):continue
             if source.ns.startswith('selected') and n.current is None:continue
-            m=copy.deepcopy(source)
+            m=overlay_marker(source)
             m.lifetime.sec=3
             if m.ns=='candidates':
                 m.points=[self.point(*g.world(c),g.floor+.16) for c in main_cells]
@@ -315,8 +368,5 @@ class ActiveVisualization:
         self.publish_cloud(self.cloud,list(self.voxels.values()),path.header)
         self.publish_cloud(self.camera_cloud,self.projected,path.header)
         for key,points in self.ground_points.items():self.publish_cloud(self.ground_clouds[key],points,self.scan_header if self.scan_header is not None else path.header)
-        occupied=[]
-        for (x,y,h),evidence in (g.obstacle_voxels.items() if self.ground_clouds['obstacle_voxels'].get_subscription_count() else []):
-            if evidence<.8:continue
-            wx,wy=g.world((x,y));occupied.append((wx,wy,g.ground.ground_z(wx,wy)+(h+.5)*.1/g.ground.normal[2]))
+        occupied=voxel_debug_points(g) if self.ground_clouds['obstacle_voxels'].get_subscription_count() else []
         self.publish_cloud(self.ground_clouds['obstacle_voxels'],occupied,path.header)

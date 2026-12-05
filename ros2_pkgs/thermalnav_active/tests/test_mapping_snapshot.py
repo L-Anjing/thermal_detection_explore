@@ -15,3 +15,16 @@ class MappingSnapshotTests(unittest.TestCase):
   g.covered[30,30]=True;g.last_seen[30,30]=.8;g.visual_new=1
   commit_geometry(g,work)
   self.assertTrue(g.covered[30,30]);self.assertEqual(g.last_seen[30,30],.8);self.assertEqual(g.visual_new,1);self.assertEqual(g.last_scan,1.)
+
+ def test_owned_geometry_payload_excludes_thermal_and_live_native_handles(self):
+  import pickle
+  from mapping_snapshot import geometry_input
+  g=Grid(.2,80,floor=0.);g._nbv_native=lambda:None
+  payload=geometry_input(g);serialized=pickle.dumps(payload)
+  self.assertFalse(hasattr(payload,'covered'));self.assertFalse(hasattr(payload,'_nbv_native'))
+  before=payload.log.copy();g.log[:]=3.
+  np.testing.assert_array_equal(payload.log,before)
+  origin=np.array([0.,0.,.32]);points=np.array([[1.,0.,0.],[2.,0.,1.]])
+  ref=copy.deepcopy(pickle.loads(serialized));ref.integrate(points,origin,1.)
+  work,_,_=integrate_snapshot(pickle.loads(serialized),points,origin,1.,10.)
+  np.testing.assert_array_equal(ref.log,work.log)

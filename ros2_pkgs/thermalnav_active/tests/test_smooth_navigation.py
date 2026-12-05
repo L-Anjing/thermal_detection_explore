@@ -25,6 +25,102 @@ def corner_route(g):
 
 
 class SmoothNavigationTests(unittest.TestCase):
+    def test_brakes_for_bend_before_it_enters_local_lookahead_and_keeps_straight_cruise(self):
+        tracker=LookaheadTracker({},1.2,1.5)
+        curve=np.array([[0.,0.],[2.,0.],[2.1,.1],[2.1,2.]])
+        tracker.progress=0.
+        self.assertEqual(tracker._preview_speed(curve,path_signature(curve),1.2),1.2)
+        tracker.progress=.8 # bend is 1.2 m away, beyond the .7 m lookahead
+        bound=tracker._preview_speed(curve,path_signature(curve),1.2)
+        self.assertGreater(bound,0.);self.assertLess(bound,1.2)
+        mirror=curve*np.array([1.,-1.])
+        self.assertAlmostEqual(tracker._preview_speed(mirror,path_signature(mirror),1.2),bound)
+        straight=np.array([[0.,0.],[10.,0.]])
+        self.assertEqual(tracker._preview_speed(straight,path_signature(straight),1.2),1.2)
+
+    def test_recorded_bend_completes_with_bounded_actuation_lag_and_full_footprint_checks(self):
+        import yaml
+        from footprint_collision import FootprintGrid,RectFootprint
+        from test_target_aware import config
+        root=Path(__file__).resolve().parents[3]
+        with np.load(Path(__file__).parent/'data/turn_slew_stall_real_bev.npz') as f:
+            g=FootprintGrid(round(float(f['res']),7),len(f['occ']));g.origin=float(f['origin'])
+            g.log[:]=np.where(f['occ']==0,-3.,np.where(f['occ']==100,3.,0.))
+            g.footprint=RectFootprint(yaml.safe_load((root/'config/robot_scout_mini.yaml').read_text())['robot'])
+            path=f['path'].tolist();pose=tuple(f['replay_pose']);cfg=dict(config(),efficiency_fix_enabled=True)
+            tracker=LookaheadTracker(cfg,1.2,1.5);tracker.begin(float(f['goal_yaw']),True)
+            tracker.phase='FOLLOW';tracker.route_id=path_signature(path);tracker.progress=float(f['progress'])
+            tracker.v=float(f['requested_speed']);tracker.w=float(f['requested_w']);tracker.follow_seconds=1.
+            body=float(f['body_speed']);omega=float(f['body_w']);preview=[]
+            for _ in range(1200):
+                g.navigation_pose=pose;safe=g.safe(g.footprint.inscribed)
+                v,w=tracker.step_route(g,pose,path,safe,True,body,omega,dt=.05)
+                self.assertTrue(g.footprint.rollout_free(g,pose,v,w,body,omega))
+                body+=max(-.6*.05,min(.6*.05,(v-body)*.05/.2))
+                omega+=max(-.8*.05,min(.8*.05,(w-omega)*.05/.2))
+                mid=pose[2]+omega*.025
+                pose=(pose[0]+body*math.cos(mid)*.05,pose[1]+body*math.sin(mid)*.05,pose[2]+omega*.05)
+                self.assertTrue(g.footprint.pose_free(g,pose))
+                if 'preview_speed_m_s' in tracker.diagnostic:preview.append(tracker.diagnostic['preview_speed_m_s'])
+                if tracker.phase=='LOOK':break
+            self.assertEqual(tracker.phase,'LOOK');self.assertLess(min(preview),.5)
+            self.assertLess(math.dist(pose[:2],g.world(tuple(f['goal']))),.35)
+
+    def test_planner_returns_continuously_checked_routes_on_discrete_free_masks(self):
+        from test_target_aware import config
+        rng=np.random.default_rng(1124);g=Grid(.2,30)
+        accepted=0
+        for backend in ('python','cpp'):
+            cfg=config();cfg.update(nbv_backend=backend,smooth_navigation_enabled=True)
+            planner=NBVPlanner(cfg)
+            for _ in range(25):
+                safe=rng.random((30,30))>.10;safe[2,2]=safe[27,27]=True
+                original=astar((2,2),(27,27),safe)
+                path=planner.plan_path(g,(2,2),(27,27),safe)
+                if path:self.assertTrue(route_safe(path,safe),(backend,path))
+                if original:self.assertTrue(path)
+                accepted+=bool(path)
+        self.assertGreater(accepted,0)
+
+    def test_real_off_center_replan_never_reinstalls_tracker_rejected_path(self):
+        import yaml
+        from footprint_collision import FootprintGrid,RectFootprint
+        from test_target_aware import config
+        root=Path(__file__).resolve().parents[3]
+        with np.load(Path(__file__).parent/'data/off_center_route_stall_real_bev.npz') as f:
+            g=FootprintGrid(round(float(f['res']),7),len(f['occ']));g.origin=float(f['origin'])
+            g.log[:]=np.where(f['occ']==0,-3.,np.where(f['occ']==100,3.,0.))
+            g.footprint=RectFootprint(yaml.safe_load((root/'config/robot_scout_mini.yaml').read_text())['robot'])
+            pose=tuple(f['pose']);g.navigation_pose=pose;safe=g.safe(g.footprint.inscribed)
+            self.assertFalse(route_safe(f['rejected_route'].tolist(),safe))
+            cfg=config();cfg.update(nbv_backend='cpp',smooth_navigation_enabled=True)
+            path=NBVPlanner(cfg).plan_path(g,g.cell(pose),tuple(f['goal']),safe)
+            self.assertTrue(path)
+            a,b=g.world(path[-2]),g.world(path[-1])
+            self.assertTrue(g.footprint.route_free(g,path,pose,math.atan2(b[1]-a[1],b[0]-a[0])))
+            # A cell-centre raster false block is resolved only by the complete
+            # physical rectangle proof. The same proof must permit progress.
+            tracker=LookaheadTracker(cfg,1.2,1.5);tracker.begin(0.,True)
+            start=pose;body=omega=0.
+            for _ in range(300):
+                g.navigation_pose=pose;safe=g.safe(g.footprint.inscribed)
+                v,w=tracker.step_route(g,pose,path,safe,True,body,omega,dt=.05)
+                self.assertTrue(g.footprint.rollout_free(g,pose,v,w,body,omega))
+                mid=pose[2]+w*.025
+                pose=(pose[0]+v*math.cos(mid)*.05,pose[1]+v*math.sin(mid)*.05,pose[2]+w*.05)
+                body,omega=v,w;self.assertTrue(g.footprint.pose_free(g,pose))
+                if math.dist(pose[:2],start[:2])>.4:break
+            self.assertGreater(math.dist(pose[:2],start[:2]),.4)
+
+    def test_physical_rollout_still_rejects_unknown_with_permissive_search_mask(self):
+        from test_footprint_collision import fixture,obstacle
+        g,model=fixture(.1);tracker=LookaheadTracker({},1.2,1.5)
+        mask=np.ones(g.log.shape,bool);pose=(0.,0.,0.)
+        self.assertTrue(tracker._rollout_safe(g,pose,.6,0.,.6,0.,mask))
+        obstacle(g,.75,0.,value=0.)
+        self.assertTrue(model.pose_free(g,pose))
+        self.assertFalse(tracker._rollout_safe(g,pose,.6,0.,.6,0.,mask))
+
     def test_subcell_supercover_detects_thin_corner_and_gridline_contacts(self):
         safe=np.ones((12,12),bool);safe[3,4]=False
         self.assertFalse(segment_safe((1.,1.),(8.,5.),safe))

@@ -4,6 +4,50 @@ Toolbars:
 Visualization Manager:
   Class: ''
   Displays:
+  - Class: rviz_default_plugins/Map
+    Name: LiDAR BEV / white grid
+    Enabled: true
+    Alpha: 1.0
+    Color Scheme: map
+    Draw Behind: true
+    Topic:
+      Value: /thermalnav/bev
+      Depth: 1
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+  - Class: rviz_default_plugins/Map
+    Name: Search Evidence Map
+    Enabled: false
+    Alpha: 0.8
+    Color Scheme: costmap
+    Draw Behind: false
+    Topic:
+      Value: /thermalnav/view/search_evidence
+      Depth: 1
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+  - Class: rviz_default_plugins/Map
+    Name: Executed Evidence Map
+    Enabled: false
+    Alpha: 0.8
+    Color Scheme: costmap
+    Draw Behind: false
+    Topic:
+      Value: /thermalnav/view/executed_evidence
+      Depth: 1
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+  - Class: rviz_default_plugins/Map
+    Name: Target Belief Map
+    Enabled: false
+    Alpha: 0.8
+    Color Scheme: costmap
+    Draw Behind: false
+    Topic:
+      Value: /thermalnav/view/target_belief
+      Depth: 1
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
   - Class: rviz_default_plugins/MarkerArray
     Name: Thermal coverage / measured surface history
     Enabled: true
@@ -114,6 +158,99 @@ Visualization Manager:
       Depth: 1
       Reliability Policy: Best Effort
       Durability Policy: Volatile
+  - Class: rviz_default_plugins/PointCloud2
+    Name: Raw LiDAR 3D
+    Enabled: false
+    Topic:
+      Value: /livox/lidar
+      Reliability Policy: Best Effort
+      Depth: 1
+    Size (m): 0.06
+    Style: Points
+    Color Transformer: FlatColor
+    Color: 180; 180; 180
+    Channel Name: intensity
+    Use rainbow: true
+    Decay Time: 0.0
+  - Class: rviz_default_plugins/PointCloud2
+    Name: 3D Occupancy
+    Enabled: false
+    Topic:
+      Value: /thermalnav/hybrid/occupancy
+      Reliability Policy: Best Effort
+      Depth: 1
+    Size (m): 0.06
+    Style: Points
+    Color Transformer: FlatColor
+    Color: 180; 180; 180
+    Channel Name: intensity
+    Use rainbow: true
+    Decay Time: 0.0
+  - Class: rviz_default_plugins/PointCloud2
+    Name: Thermal Surface / raw L16
+    Enabled: false
+    Topic:
+      Value: /thermalnav/hybrid/thermal
+      Reliability Policy: Best Effort
+      Depth: 1
+    Size (m): 0.06
+    Style: Points
+    Color Transformer: Intensity
+    Color: 180; 180; 180
+    Channel Name: intensity
+    Use rainbow: true
+    Decay Time: 0.0
+  - Class: rviz_default_plugins/MarkerArray
+    Name: 3D Target Joint Belief
+    Enabled: false
+    Topic:
+      Value: /thermalnav/hybrid/hypotheses
+      Depth: 1
+  - Class: rviz_default_plugins/MarkerArray
+    Name: Thermal Camera Frustum
+    Enabled: false
+    Topic:
+      Value: /thermalnav/hybrid/frustum
+      Depth: 1
+  - Class: rviz_default_plugins/MarkerArray
+    Name: Hypothesis Center Debug Rays
+    Enabled: false
+    Topic:
+      Value: /thermalnav/hybrid/rays
+      Depth: 1
+  - Class: rviz_default_plugins/PoseWithCovariance
+    Name: Localized Positive / covariance
+    Enabled: false
+    Topic:
+      Value: /thermalnav/hybrid/positive_pose
+      Depth: 1
+  - Class: rviz_default_plugins/Map
+    Name: 3D Support / Opportunity C
+    Enabled: false
+    Alpha: 0.8
+    Color Scheme: costmap
+    Draw Behind: false
+    Topic:
+      Value: /thermalnav/hybrid/search_evidence
+      Depth: 1
+  - Class: rviz_default_plugins/Map
+    Name: 3D Support / Executed E
+    Enabled: false
+    Alpha: 0.8
+    Color Scheme: costmap
+    Draw Behind: false
+    Topic:
+      Value: /thermalnav/hybrid/executed_evidence
+      Depth: 1
+  - Class: rviz_default_plugins/Map
+    Name: 3D Support / Target Mass b
+    Enabled: false
+    Alpha: 0.8
+    Color Scheme: costmap
+    Draw Behind: false
+    Topic:
+      Value: /thermalnav/hybrid/target_belief
+      Depth: 1
   Global Options:
     Background Color: 45; 45; 45
     Fixed Frame: odom

@@ -55,7 +55,7 @@ try:
    while time.monotonic()<end:rclpy.spin_once(node,timeout_sec=.1)
    node.destroy_node();rclpy.shutdown();data=json.loads((OUT/'validation.json').read_text());obs=[o for r in rows for o in r['observations']];data['sparse']=dict(frames=len(rows),detections=len(obs),bearing_only=sum(o['position'] is None for o in obs),localized=sum(o['position'] is not None for o in obs));(OUT/'validation.json').write_text(json.dumps(data,indent=2))
   elif phase=='loop':
-   cfg=yaml.safe_load((ROOT/'ros2_pkgs/thermalnav_active/config/target_aware.yaml').read_text());cfg.update(region_by_region_enabled=True,event_vlm_enabled=True,event_vlm_backend='mock',smooth_navigation_enabled=False);path=OUT/'target_region.yaml';path.write_text(yaml.safe_dump(cfg));env.update(NBV_MODE='target_aware',TARGET_CONFIG_FILE=str(path));env['SCOUT_SPAWN']='0,-1.5,0'
+   cfg=yaml.safe_load((ROOT/'ros2_pkgs/thermalnav_active/config/target_aware.yaml').read_text());cfg.update(region_by_region_enabled=True,smooth_navigation_enabled=False);path=OUT/'target_region.yaml';path.write_text(yaml.safe_dump(cfg));env.update(NBV_MODE='target_aware',TARGET_CONFIG_FILE=str(path));env['SCOUT_SPAWN']='0,-1.5,0'
    boot('loop',stage='exploration',world=ROOT/'ros2_pkgs/thermalnav_active/worlds/teaching_building_people.world');evaluate('loop',seconds=150)
   else:raise ValueError(phase)
   stop_all();print('FINISHED',phase,flush=True)

@@ -53,13 +53,13 @@ class ExplorationConsole:
     """Observe existing published status. No inference of control decisions."""
     def __init__(self,events,interval=10.):
         self.events=events;self.interval=max(1.,float(interval));self.previous=None
-        self.outcome_id=None;self.phase=None;self.last_progress=None;self.plan=None;self.waiting=None;self.semantic=None
+        self.outcome_id=None;self.phase=None;self.last_progress=None;self.plan=None;self.waiting=None
 
     def update(self,s,sim=None):
         nbv=s.get('nbv',{});room=nbv.get('room_memory',{});selection=room.get('selection',{})
-        semantic=s.get('semantic',{});region=room.get('physical_region') or room.get('active_room') or nbv.get('region_memory',{}).get('active_region')
+        region=room.get('physical_region') or room.get('active_room') or nbv.get('region_memory',{}).get('active_region')
         if self.previous is None:
-            self.events.emit('START',f"策略={s.get('policy')} 语义模式={semantic.get('mode','geometry_only')}；面积为相机观察代理，不代表人员搜索完成",sim=sim)
+            self.events.emit('START',f"策略={s.get('policy')}；面积为相机观察代理，不代表人员搜索完成",sim=sim)
         footprint=s.get('navigation_footprint')
         if footprint and footprint!=getattr(self,'footprint_config',None):
             self.footprint_config=footprint
@@ -79,12 +79,11 @@ class ExplorationConsole:
             self.plan=token;c=nbv.get('selected',{})
             reason=selection.get('reason') or nbv.get('reason')
             target=selection.get('selected_region_id') or c.get('room_id') or c.get('region_id')
-            source=selection.get('source') or ('geometry_semantic_fusion' if 'semantic_adjustment' in c else 'geometry')
+            source=selection.get('source') or 'geometry'
             self.events.emit('PLAN',f"#{aid} {state} 当前区域={region} 目标区域={target} 意图={selection.get('intent',c.get('exploration_value',{}).get('mode','NBV'))} 来源={source} 候选={nbv.get('accepted_candidates','?')} 预测新增={number(c.get('expected_gain_m2'),'m²')} 路径={number(c.get('path_m'),'m')} 预计耗时={number(c.get('time_seconds'),'s')} 原因={reason}",sim=sim)
             if c.get('thermal_centric_mode') in ('v1_a','v1_b'):
                 model=c.get('motion_time',{});look=c.get('exit_lookahead',{})
                 self.events.emit('NBV',f"{c['thermal_centric_mode']} Thermal={number(c.get('thermal_gain_now_m2'),'m²')} Target={number(c.get('target_gain_m2_equivalent'),'eq.m²')} Future={number(c.get('future_thermal_value_m2_equivalent'),'eq.m²')} 时间={number(c.get('time_seconds'),'s')} 初始转角={number(model.get('initial_turn_rad'),'rad')} U={number(c.get('score'),digits=3)} 二步增益={number(look.get('bonus',0.),digits=3)}",sim=sim)
-            if 'semantic_adjustment' in c:self.events.emit('FUSION',f"#{aid} 选中候选含语义调整={number(c['semantic_adjustment'])} 理由={c.get('semantic_reason')}；不代表与纯几何选择必然不同",sim=sim)
         phase=(aid,s.get('navigation_phase'),state)
         if phase!=self.phase:
             self.phase=phase
@@ -95,23 +94,7 @@ class ExplorationConsole:
                 self.waiting=waiting
                 self.events.emit('WAIT',f"状态={nbv.get('state','IDLE')} enabled={s.get('enabled')} healthy={s.get('healthy')} 原因={nbv.get('reason') or s.get('diagnostic')}",sim=sim,key=('wait',waiting),interval=15.)
         else:self.waiting=None
-        applied=(selection.get('source'),selection.get('selected_region_id'),semantic.get('applied'),semantic.get('reason'))
-        if applied!=self.semantic:
-            self.semantic=applied
-            if selection.get('source')=='rgb_vlm':self.events.emit('APPLY',f"#{aid} 规划器已采用VLM区域意图 → {selection.get('selected_region_id')}；具体视点仍来自安全NBV",sim=sim)
-            elif semantic.get('mode') not in (None,'geometry_only','semantic_exploration') and semantic.get('reason'):
-                self.events.emit('FUSION',f"mode={semantic.get('mode')} applied={semantic.get('applied',False)} 原因={semantic['reason']}",sim=sim,key=('fusion',applied),interval=15.)
-        gate=room.get('semantic',{})
-        counts=tuple(gate.get(k,0) for k in ('accepted','rejected','uncertain'))
-        if gate and counts!=getattr(self,'gate_counts',None):
-            self.gate_counts=counts
-            self.events.emit('VLM_GATE',f"区域层累计：接收有效意图={counts[0]} 拒绝={counts[1]} uncertain={counts[2]}；接收不等于已采用",sim=sim)
         now=self.events.clock()
-        vlm=room.get('event_vlm',{})
-        counts=tuple(vlm.get(k,0) for k in ('requests','valid','failures','stale','timeouts','pending'))
-        if vlm and counts!=getattr(self,'event_counts',None):
-            self.event_counts=counts
-            self.events.emit('EVENT_VLM',f"请求={counts[0]} 有效={counts[1]} 校验/请求失败={counts[2]} 过期={counts[3]} 超时={counts[4]} 等待={bool(counts[5])} provider={vlm.get('provider_error') or '正常'} token={vlm.get('provider_usage',{}).get('total_tokens','未知')}",sim=sim)
         seg=room.get('segmentation_backend',{})
         segmentation=(seg.get('source'),seg.get('error'))
         if seg and segmentation!=getattr(self,'segmentation',None):
@@ -126,7 +109,7 @@ class ExplorationConsole:
             self.last_progress=now
             self.events.emit('PROGRESS',f"{state}/{s.get('navigation_phase')} 观察代理覆盖={number(s.get('visual_coverage_m2'),'m²')} 路程={number(s.get('travel_m'),'m')} MOVE完成={s.get('move_completed',0)} LOOK完成={s.get('look_completed',0)} 当前区域={region}",sim=sim)
             if state=='IDLE' and self.previous is not None and nbv.get('state') not in (None,'IDLE'):
-                self.events.emit('WAIT',f"状态={nbv.get('state')} 原因={nbv.get('reason')}；VLM等待={bool(room.get('event_vlm',{}).get('pending',False))}",sim=sim)
+                self.events.emit('WAIT',f"状态={nbv.get('state')} 原因={nbv.get('reason')}",sim=sim)
             if goal:self.events.emit('TRACK',f"位置误差={number(goal.get('position_error'),'m')} 朝向误差={number(goal.get('yaw_error'),'rad')} 剩余路径段={goal.get('remaining_segments')}",sim=sim,verbose=True)
             self.events.emit('SUMMARY',f"有效观察={s.get('execution_metrics',{}).get('verified_observations',0)} 失败={s.get('nav_failures',0)} 完成区域={room.get('completed_regions',0)} ROSE2响应={seg.get('responses',0)} 异常={seg.get('failures',0)}；{s.get('last_fault') or '无历史执行异常'}",sim=sim)
         self.previous=True

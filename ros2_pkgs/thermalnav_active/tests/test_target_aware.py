@@ -10,7 +10,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
 from active_core import Grid
 from intent_exploration import ExplorationPlanner
 from nbv_planner import NBVViewpoint
-from stereo_target import StereoTargetLocalizer
+from reference_stereo_target import StereoTargetLocalizer
 from target_memory import TargetMemory
 from target_aware import TargetAwareNBV,inspection_gain
 
@@ -23,7 +23,10 @@ def config():
     cfg=yaml.safe_load((ROOT/'config/nbv.yaml').read_text())
     cfg.update(yaml.safe_load((ROOT/'config/target_aware.yaml').read_text()))
     # Frozen legacy behavior is an explicit baseline; V1 tests opt in below.
-    cfg['thermal_centric_mode']='baseline'
+    cfg.update(thermal_centric_mode='baseline',region_by_region_enabled=False,
+        region_segmentation_backend='baseline',stable_region_tracking_enabled=False,
+        smooth_navigation_enabled=False,efficiency_fix_enabled=False,forward_near_fill_enabled=False,
+        region_route_mode='baseline',nbv_backend='python',nbv_async=False)
     return cfg
 
 

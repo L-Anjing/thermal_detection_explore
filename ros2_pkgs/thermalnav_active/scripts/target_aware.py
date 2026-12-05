@@ -4,7 +4,7 @@ import math
 import time
 import cv2
 import numpy as np
-from active_core import astar, ray, wrap
+from active_core import ray, wrap
 from intent_exploration import ExplorationPlanner
 from nbv_planner import NBVViewpoint
 
@@ -17,6 +17,8 @@ def yaw_rotation(yaw):
 def inspection_gain(grid, body_pose, camera, targets, now, cfg):
     if not camera or (not camera.get('right') and camera.get('modality')!='thermal_monocular_lidar'):
         return 0., []
+    native=getattr(grid,'_nbv_native',None)
+    if native is not None:return native.inspect(body_pose,camera,targets,now,cfg)
     C=yaw_rotation(body_pose[2])@np.array(camera.get('tilt',np.eye(3)))
     origin=np.array([body_pose[0],body_pose[1],body_pose[3]])+C@np.array(camera['offset'])
     rotation=C@np.array(camera['rotation']);K=np.array(camera['K'])
@@ -124,6 +126,35 @@ class TargetAwareNBV(ExplorationPlanner):
         return p['camera'],p['targets']
 
     def plan(self,grid,pose,camera_views,policy='exploration',radius=.38):
+        backend=self.cfg.get('nbv_backend','python')
+        if backend not in ('python','cpp'):raise ValueError('nbv_backend must be python or cpp')
+        if backend=='python':return self._plan(grid,pose,camera_views,policy,radius)
+        from cpp_nbv import CppSnapshot
+        context=CppSnapshot(grid,camera_views,int(self.cfg.get('nbv_cpp_threads',4)),self.room_manager)
+        context.cancelled=getattr(self,'cancelled',None)
+        grid._nbv_native=context
+        try:
+            result=self._plan(grid,pose,camera_views,policy,radius)
+            if self.cfg.get('detection_shadow',{}).get('enabled',False):
+                from detection_shadow import rank_candidates
+                try:self.details['detection_shadow']=rank_candidates(self,grid,pose,camera_views)
+                except Exception as error:
+                    from cpp_nbv import PlanningCancelled
+                    if isinstance(error,PlanningCancelled):raise
+                    self.details['detection_shadow']=dict(enabled=True,state='ERROR',error=str(error))
+            if self.cfg.get('hybrid_world',{}).get('enabled',False) and self.cfg['hybrid_world'].get('shadow',True):
+                from hybrid_shadow import rank_candidates as rank_hybrid
+                try:self.details['hybrid_shadow']=rank_hybrid(self,grid,pose,camera_views)
+                except Exception as error:
+                    from cpp_nbv import PlanningCancelled
+                    if isinstance(error,PlanningCancelled):raise
+                    self.details['hybrid_shadow']=dict(state='ERROR',error=str(error),shadow_mode=True)
+            return result
+        finally:
+            self.details['cpp_core']=dict(context.stats)
+            del grid._nbv_native
+
+    def _plan(self,grid,pose,camera_views,policy='exploration',radius=.38):
         started=time.perf_counter();self.thermal_cache={}
         if getattr(grid,'footprint',None) is not None:grid.navigation_pose=tuple(pose)
         self.target_grid=grid;self.target_pose=pose;self.extra_count=0;self.original_views=camera_views
@@ -132,12 +163,9 @@ class TargetAwareNBV(ExplorationPlanner):
             self.state='MAP_INSUFFICIENT';self.reason='actual rectangular footprint lacks measured Free clearance';return None
         if self.cfg.get('region_by_region_enabled',False):
             m.grid=grid
-            camera,targets=self.target_inputs();m.set_targets(targets,camera is not None);m.set_camera(camera)
-            # Poll even when the NBV enters a bounded stall/cooldown and produces no candidates.
-            m.poll_results(m.groups)
+            camera,targets=self.target_inputs();m.set_targets(targets,camera is not None)
         result=super().plan(grid,pose,camera_views,policy,radius)
         if self.cfg.get('region_by_region_enabled',False):
-            m.service_events(m.groups)
             if self.cfg.get('efficiency_fix_enabled',False) and result is None and m.reason.startswith('GLOBAL_STALLED'):
                 self.state='GLOBAL_STALLED';self.reason=m.reason
             if result is None and self.state=='COMPLETE_LOCAL' and any(r.get('status')!='COMPLETED' for r in m.memory.values()):
@@ -145,24 +173,14 @@ class TargetAwareNBV(ExplorationPlanner):
         self.details['nbv_computation_ms']=(time.perf_counter()-started)*1000.
         return result
 
-    def observe_event_frame(self,image,stamp,pose,cells):
-        if self.cfg.get('region_by_region_enabled',False) and self.cfg.get('event_vlm_enabled',False):
-            self.room_manager.observe_frame(image,stamp,pose,cells)
 
-    def poll_event_vlm(self,grid,pose):
-        if not self.cfg.get('region_by_region_enabled',False):return
-        m=self.room_manager
-        if not m.scheduler or not m.memory:return
-        camera,targets=self.target_inputs();m.set_targets(targets,camera is not None);m.set_camera(camera)
-        m.presence(grid,pose)
-        m.service_events(m.groups,planning=False)
 
     def refresh_region_memory(self,grid,pose):
         """Keep executed observation/geometry memory current during long MOVE/LOOK."""
         if not self.cfg.get('region_by_region_enabled',False):return
         from nbv_planner import frontier_clusters
         m=self.room_manager;camera,targets=self.target_inputs()
-        m.set_targets(targets,camera is not None);m.set_camera(camera)
+        m.set_targets(targets,camera is not None)
         m.presence(grid,pose)
         safe=grid.safe(self.cfg.get('room_footprint_radius_m',.38));start=grid.cell(pose)
         reachable=np.zeros(safe.shape,bool)
@@ -177,10 +195,6 @@ class TargetAwareNBV(ExplorationPlanner):
             targets=[t for t in targets if self.room_manager.inspection_tasks.get(t['target_id'],{}).get('state') in ('ACTIVE_UNRESOLVED','REVISIT_REQUIRED')]
         gain,terms=inspection_gain(grid,self.observation_pose(grid,pose,cell,yaw),camera,targets,self.clock(),self.cfg)
         if self.cfg.get('region_by_region_enabled',False):
-            by_id={t['target_id']:t for t in targets}
-            for term in terms:
-                term['semantic_factor']=self.room_manager.inspection_factor(by_id[term['target_id']])
-                term['gain']*=term['semantic_factor']
             gain=sum(t['gain'] for t in terms)
         return gain,terms
 
@@ -212,6 +226,10 @@ class TargetAwareNBV(ExplorationPlanner):
         if camera:
             forward=(np.array(camera.get('tilt',np.eye(3)))@np.array(camera['rotation']))[:,2]
             offset_angle=math.atan2(forward[1],forward[0])
+            native=getattr(grid,'_nbv_native',None)
+            if native is not None:
+                result+=native.engine.target_yaws(c,[t['position'] for t in targets if t['position'] is not None and t['needs_inspection']],offset_angle)
+                return result
             x,y=grid.world(c)
             for t in targets:
                 if t['position'] is not None and t['needs_inspection']:
@@ -223,21 +241,30 @@ class TargetAwareNBV(ExplorationPlanner):
         if not camera or any(v.components.get('inspection_gain',0.)>=self.cfg.get('min_inspection_gain',.04) for v in self.candidates):
             return
         start=grid.cell(pose);used={v.cell for v in self.candidates};proposals=[]
-        for t in targets:
-            if t['position'] is None or not t['needs_inspection']:
-                continue
-            p=t['position']
-            for distance in (2.,3.5,5.):
-                for angle in np.linspace(-math.pi,math.pi,12,endpoint=False):
-                    c=grid.cell((p[0]+distance*math.cos(angle),p[1]+distance*math.sin(angle)))
-                    if c in used or not grid.inside(c) or not reachable[c[1],c[0]] or not goal_safe[c[1],c[0]]:
-                        continue
-                    used.add(c);x,y=grid.world(c)
-                    forward=(np.array(camera.get('tilt',np.eye(3)))@np.array(camera['rotation']))[:,2]
-                    yaw=wrap(math.atan2(p[1]-y,p[0]-x)-math.atan2(forward[1],forward[0]))
-                    gain,_=self.inspect(grid,pose,c,yaw)
-                    if gain>=self.cfg.get('min_inspection_gain',.04):
-                        proposals.append((gain/(1+math.dist(c,start)*grid.res),c,yaw))
+        native=getattr(grid,'_nbv_native',None)
+        if native is not None:
+            forward=(np.array(camera.get('tilt',np.eye(3)))@np.array(camera['rotation']))[:,2]
+            offset=math.atan2(forward[1],forward[0]);angles=np.linspace(-math.pi,math.pi,12,endpoint=False)
+            samples=np.c_[angles,np.cos(angles),np.sin(angles)].tolist()
+            for c,yaw in native.engine.inspection_positions([t['position'] for t in targets if t['position'] is not None and t['needs_inspection']],reachable,goal_safe,list(used),samples,offset):
+                c=tuple(c);gain,_=self.inspect(grid,pose,c,yaw)
+                if gain>=self.cfg.get('min_inspection_gain',.04):proposals.append((gain/(1+math.dist(c,start)*grid.res),c,yaw))
+        else:
+            for t in targets:
+                if t['position'] is None or not t['needs_inspection']:
+                    continue
+                p=t['position']
+                for distance in (2.,3.5,5.):
+                    for angle in np.linspace(-math.pi,math.pi,12,endpoint=False):
+                        c=grid.cell((p[0]+distance*math.cos(angle),p[1]+distance*math.sin(angle)))
+                        if c in used or not grid.inside(c) or not reachable[c[1],c[0]] or not goal_safe[c[1],c[0]]:
+                            continue
+                        used.add(c);x,y=grid.world(c)
+                        forward=(np.array(camera.get('tilt',np.eye(3)))@np.array(camera['rotation']))[:,2]
+                        yaw=wrap(math.atan2(p[1]-y,p[0]-x)-math.atan2(forward[1],forward[0]))
+                        gain,_=self.inspect(grid,pose,c,yaw)
+                        if gain>=self.cfg.get('min_inspection_gain',.04):
+                            proposals.append((gain/(1+math.dist(c,start)*grid.res),c,yaw))
         for _,c,yaw in sorted(proposals,reverse=True)[:self.cfg.get('target_extra_positions',8)]:
             route_safe=goal_safe if goal_safe[start[1],start[0]] else safe
             path=self.plan_path(grid,start,c,route_safe)
@@ -265,17 +292,22 @@ class TargetAwareNBV(ExplorationPlanner):
         from nbv_planner import predict_visibility
         key=tuple(map(tuple,path))
         if key not in self.thermal_cache:
-            weights={};unknown=set()
+            weights={};unknown=set();native=getattr(grid,'_nbv_native',None);groups=[];unseen_groups=[];qualities=[]
             if self.cfg.get('transit_observations',True):
                 for xy,yaw,quality in adaptive_samples(grid,path,self.cfg):
                     known,unseen=predict_visibility(grid,self.observation_pose_xy(grid,pose,*xy,yaw),views,self.cfg['observation_range'],occ)
-                    for c in known:weights[c]=max(weights.get(c,0.),quality)
-                    unknown.update(unseen)
+                    if native is not None:groups.append(known);unseen_groups.append(unseen);qualities.append(quality)
+                    else:
+                        for c in known:weights[c]=max(weights.get(c,0.),quality)
+                        unknown.update(unseen)
+            if native is not None:weights,_,unknown=native.merge_visibility({},groups,unseen_groups,qualities)
             self.thermal_cache[key]=(weights,set(weights),unknown-set(weights))
         _,known,unknown=self.thermal_cache[key]
         return known,unknown
 
     def select_candidate(self,default,grid,pose):
+        route=getattr(self.room_manager,'coverage_route',None)
+        if route:route.bind(self,grid,pose)
         if self.cfg.get('thermal_centric_mode','baseline')=='v1_b':
             from thermal_centric import exit_lookahead
             exit_lookahead(self,grid,pose)
@@ -294,9 +326,6 @@ class TargetAwareNBV(ExplorationPlanner):
                 selection_reason='region_local_exploration_plus_normalized_thermal_inspection')
             if self.cfg.get('thermal_centric_mode','baseline')!='baseline':
                 baseline.components.update(selection_changed_by_inspection=None,comparison_scope='legacy_geometry_counterfactual_not_causal_inspection_ablation',selection_reason='unified_thermal_target_future_motion_utility')
-            applied=[t['target_id'] for t in baseline.components.get('inspection_terms',[]) if t.get('semantic_factor',1.)!=1.]
-            baseline.components['event_target_prior_applied']=applied
-            if applied and self.room_manager.scheduler:self.room_manager.scheduler.stats['applied_inspection_decisions']+=1
             return baseline
         relevant=[v for v in self.candidates if v.components.get('inspection_gain',0.)>=self.cfg.get('min_inspection_gain',.04)]
         if not relevant:return baseline
@@ -342,7 +371,17 @@ class TargetAwareNBV(ExplorationPlanner):
         if self.cfg.get('region_by_region_enabled',False) and self.room_manager.events:
             self.room_manager.events[-1]['target_progress']=delta
 
+        route=getattr(self.room_manager,'coverage_route',None)
+        if route:route.feedback(v.components.get('coverage_task_id'),self.last_result)
+
     def invalidated(self,v,grid,pose,views,path=None):
+        if self.cfg.get('nbv_backend','python')!='cpp':return self._invalidated(v,grid,pose,views,path)
+        from cpp_nbv import CppSnapshot
+        context=CppSnapshot(grid,views,1,self.room_manager);grid._nbv_native=context;self.thermal_cache={}
+        try:return self._invalidated(v,grid,pose,views,path)
+        finally:del grid._nbv_native
+
+    def _invalidated(self,v,grid,pose,views,path=None):
         if self.cfg.get('thermal_centric_mode','baseline')!='baseline':self.thermal_cache={}
         reason=super().invalidated(v,grid,pose,views,path)
         if reason=='candidate invalidated: expected coverage already observed or occluded':

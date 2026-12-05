@@ -8,7 +8,7 @@ from thermal_centric import motion_time,thermal_union,future_value,branch_choice
 from test_target_aware import config,fixture
 from target_aware import TargetAwareNBV
 from nbv_planner import NBVViewpoint
-from test_multimodal_context import fork
+from test_room_manager import fork
 
 
 def test_a_orientation_and_motion_concurrent_turn_cost():
@@ -24,7 +24,8 @@ def test_b_covered_thermal_still_has_bounded_unknown_opportunity():
  before=g.log.copy();value=future_value(g,v,p.room_manager,cfg)
  v._thermal_weights={};v.components=dict(score=0.,path_m=3.6,revisit=0.);
  from thermal_centric import rank
- assert rank(p,v,g,pose,0.);assert v.components['thermal_gain_now_m2']==0.;assert v.utility>0.
+ assert not rank(p,v,g,pose,0.);assert v.components['thermal_gain_now_m2']==0.;assert v.utility>0.
+ assert not v.components['productive_task'] # Future without an observed portal cannot justify travel.
  assert 0<value<=4.;np.testing.assert_array_equal(before,g.log)
  g.log[:,60:]=3.;assert future_value(g,v,p.room_manager,cfg)==0
 
@@ -101,7 +102,8 @@ def test_destination_commitment_and_significant_new_topology_release():
  assert branch_choice({1:a,2:b},1,2)==2
  a.utility=.5;a.components['new_topology_opportunity']=True
  assert branch_choice({1:a,2:b},2,2)==1
- a.components.clear();assert branch_choice({1:a,2:b},2,2)==2
+ a.components.clear();assert branch_choice({1:a,2:b},2,2)==1
+ a.utility=.15;assert branch_choice({1:a,2:b},2,2)==2
 
 
 def test_second_leg_prediction_uses_candidate_pose_and_real_safe_route():
@@ -130,3 +132,51 @@ def test_future_portal_discount_requires_observed_wall_support():
  p.room_manager.topology.portals=[portal];logical=future_value(g,v,p.room_manager,p.cfg)
  portal['wall_supported']=True;physical=future_value(g,v,p.room_manager,p.cfg)
  assert logical>0 and abs(physical-2*logical)<1e-9
+
+
+def test_low_gain_long_move_rejected_but_local_look_and_important_target_survive():
+ from thermal_centric import rank
+ g,pose,cam,t=fixture();p=TargetAwareNBV(dict(config(),thermal_centric_mode='v1_b'))
+ def view(action,path_m,cells,path):
+  v=NBVViewpoint(cells[-1],0.,set(),path,action)
+  v._visibility=(set(cells),set());v._thermal_weights={c:1. for c in cells}
+  v.components=dict(score=0.,path_m=path_m,revisit=0.)
+  return v
+ cells=[(40+i,40) for i in range(8)] # 0.32 m², like the reported action #13.
+ move=view('MOVE',4.22,cells,[(40,40),(61,40)])
+ assert not rank(p,move,g,pose,.0526)
+ assert move.components['direct_gain_m2']<move.components['minimum_direct_gain_m2']
+ look=view('LOOK',0.,cells,[(40,40)])
+ assert rank(p,look,g,pose,0.)
+ assert rank(p,move,g,pose,.35);assert move.components['important_task']
+
+
+def test_repeated_route_requires_more_gain_than_a_new_route():
+ from thermal_centric import rank
+ g,pose,cam,t=fixture();p=TargetAwareNBV(dict(config(),thermal_centric_mode='v1_b'))
+ p.room_manager.traversed_cells=np.zeros_like(g.log)
+ def candidate():
+  cells={(x,y) for x in range(40,45) for y in range(40,45)}
+  v=NBVViewpoint((60,40),0.,cells,[(40,40),(60,40)],'MOVE')
+  v._visibility=(cells,set());v._thermal_weights={c:1. for c in cells}
+  v.components=dict(score=0.,path_m=4.,revisit=0.)
+  return v
+ # One square metre no longer earns a four metre move, even on a new route.
+ v=candidate();assert not rank(p,v,g,pose,0.)
+ # A little more direct gain admits the new route but not a fully visited one.
+ v._thermal_weights[(45,40)]=1.;v._thermal_weights[(46,40)]=1.
+ assert rank(p,v,g,pose,0.)
+ p.room_manager.traversed_cells[:]=1
+ assert not rank(p,v,g,pose,0.)
+
+
+def test_actual_transit_marks_intermediate_route_without_claiming_search_coverage():
+ from intent_exploration import IntentRegionMemory
+ g,pose,cam,t=fixture();m=IntentRegionMemory(config(),lambda:10.);m.update(g)
+ original=g.covered.copy();actions=m.action_cells.copy()
+ m.motion((*g.world((40,40)),0.,.7));m.motion((*g.world((50,40)),0.,.7))
+ assert m.traversed_cells[40,45] # Includes the traversed segment, not only endpoints.
+ assert m.traversed_cells[41,45] # Nearby parallel sampling still counts as a revisit.
+ assert not m.traversed_cells[50,45]
+ np.testing.assert_array_equal(g.covered,original)
+ np.testing.assert_array_equal(m.action_cells,actions)

@@ -14,7 +14,7 @@ def region_color(key):
     return colorsys.hsv_to_rgb((int(key)*.61803398875) % 1., .65, .95)
 
 
-def region_markers(grid, manager, stamp, frame='odom', destination=None, fill_budget=40000):
+def region_markers(grid, manager, stamp, frame='odom', destination=None, fill_budget=40000, geometry=True):
     output=MarkerArray()
     def marker(ns, marker_id, kind, color, alpha=1.):
         m=Marker();m.header.frame_id=frame;m.header.stamp=stamp
@@ -56,17 +56,22 @@ def region_markers(grid, manager, stamp, frame='odom', destination=None, fill_bu
         mask=(labels==key)&(occupancy==0);yy,xx=np.where(mask)
         if not len(xx):continue
         color=region_color(key);record=memory.get(key,{})
-        fill=marker('region_fill',key,Marker.CUBE_LIST,color,.18)
-        fill.scale.x=fill.scale.y=grid.res*.96;fill.scale.z=.012
-        fill.points=[point(*grid.world((int(x),int(y))),z) for x,y in zip(xx[::step],yy[::step])]
-        boundary=marker('region_boundary',key,Marker.LINE_LIST,color,.9)
-        boundary.scale.x=.025;boundary.points=edge_points(mask)
-        if key==active:
-            here=marker('region_active',key,Marker.LINE_LIST,(1.,.55,0.))
-            here.scale.x=.075;here.points=boundary.points
-        if key==target and target!=active:
-            goal=marker('region_destination',key,Marker.LINE_LIST,(1.,.15,.75))
-            goal.scale.x=.06;goal.points=boundary.points
+        if geometry:
+            fill=marker('region_fill',key,Marker.CUBE_LIST,color,.18)
+            fill.scale.x=fill.scale.y=grid.res*.96;fill.scale.z=.012
+            fill.points=[point(*grid.world((int(x),int(y))),z) for x,y in zip(xx[::step],yy[::step])]
+            boundary=marker('region_boundary',key,Marker.LINE_LIST,color,.9)
+            boundary.scale.x=.025;boundary.points=edge_points(mask)
+            if key==active:
+                here=marker('region_active',key,Marker.LINE_LIST,(1.,.55,0.))
+                here.scale.x=.075;here.points=boundary.points
+            if key==target and target!=active:
+                goal=marker('region_destination',key,Marker.LINE_LIST,(1.,.15,.75))
+                goal.scale.x=.06;goal.points=boundary.points
+        if not geometry and key==active:
+            flag=marker('region_active',key,Marker.LINE_LIST,(1.,.55,0.));flag.scale.x=.075
+        if not geometry and key==target and target!=active:
+            flag=marker('region_destination',key,Marker.LINE_LIST,(1.,.15,.75));flag.scale.x=.06
         label=marker('region_label',key,Marker.TEXT_VIEW_FACING,(1.,1.,1.))
         label.scale.z=.22
         cx,cy=xx.mean(),yy.mean();index=int(np.argmin((xx-cx)**2+(yy-cy)**2))
@@ -79,6 +84,10 @@ def region_markers(grid, manager, stamp, frame='odom', destination=None, fill_bu
         label.text=f'{name} {state}{flags}\nA={len(xx)*grid.res**2:.1f}m2  Thermal={thermal}'
         if 'pending_targets' in record:
             label.text+=f"  Targets={len(record['pending_targets'])}"
+        route=getattr(manager,'coverage_route',None)
+        if route:
+            tasks=[t for t in route.tasks.values() if t.get('region')==key]
+            label.text+='\nTasks done/pending/return='+str(sum(t['state']=='DONE' for t in tasks))+'/'+str(sum(t['state'] in ('PENDING','FAILED') for t in tasks))+'/'+str(sum(t['state']=='RETURN_PENDING' for t in tasks))
         if record.get('deferred_reason'):
             label.text+='\n'+str(record['deferred_reason'])[:64]
 
@@ -100,6 +109,19 @@ def region_markers(grid, manager, stamp, frame='odom', destination=None, fill_bu
         width=portal.get('width_m');width_text=f' {width:.2f}m' if not logical and isinstance(width,(int,float)) else ''
         text.text=portal.get('portal_id','')+f' T{a:04d}<->T{b:04d} '+('logical' if logical else 'neck')+width_text
         text.text+='\n'+('OPEN' if open_ else 'BLOCKED')+(' tentative' if tentative else ' stable')
+
+    route=getattr(manager,'coverage_route',None)
+    if route and route.planner is not None:
+        debug=marker('global_coverage_route',0,Marker.LINE_STRIP,(1.,.8,.05))
+        debug.scale.x=.09
+        debug.points=[point(*grid.world(grid.cell(route.pose)),grid.floor+.4)]
+        for leg in route.legs:
+            portal=next((p for p in topology.portals if p.get('portal_id')==leg['portal']),None)
+            if portal:debug.points.append(point(*grid.world(portal['cell']),grid.floor+.4))
+        summary=marker('global_coverage_route_text',0,Marker.TEXT_VIEW_FACING,(1.,.8,.05))
+        summary.scale.z=.23;summary.pose.position=point(*grid.world(grid.cell(route.pose)),grid.floor+1.)
+        summary.text='Route: '+' -> '.join(f'T{k:04d}' for k in route.route)
+        summary.text+='\n'+route.reason+' '+str(route.diagnostic()['task_states'])
 
     # Optional namespace: the bounded map window is distinct from region borders.
     extent=marker('region_map_extent',0,Marker.LINE_STRIP,(.7,.7,.7),.7);extent.scale.x=.06

@@ -3,7 +3,14 @@
 import os,time,sys,json,subprocess,tempfile,hashlib
 from pathlib import Path
 import numpy as np
+# Import the actual algorithm before advertising readiness, not just the file loop.
+sys.path.insert(0,os.environ.get('ROSE2_SOURCE_ROOT','/opt/rose2/upstream')+'/src')
+from rose_v1_repo.fft_structure_extraction import FFTStructureExtraction
+from rose_v2_repo import minibatch,parameters
 inputs=Path('/rose_inputs');results=Path('/rose_results');seen=None
+ready=results/'service_ready.tmp.json'
+ready.write_text(json.dumps(dict(token=os.environ.get('ROSE2_READY_TOKEN',''),pid=os.getpid())))
+os.replace(ready,results/'service_ready.json')
 print('ROSE2_READY: pinned upstream algorithms; shared raster input; no ROS1 navigation',flush=True)
 while True:
  request=inputs/'request.npz'

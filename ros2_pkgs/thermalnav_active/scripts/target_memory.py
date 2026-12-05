@@ -2,7 +2,11 @@
 import copy
 import math
 import numpy as np
-from stereo_target import unit
+
+
+def unit(v):
+    v = np.asarray(v, float)
+    return v / max(1e-9, np.linalg.norm(v))
 
 
 class TargetMemory:

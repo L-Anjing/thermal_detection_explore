@@ -7,3 +7,5 @@ install(PROGRAMS scripts/scout_command.py DESTINATION lib/${PROJECT_NAME})
 ament_package()
 
 install(CODE "file(REMOVE \"${CMAKE_INSTALL_PREFIX}/lib/${PROJECT_NAME}/diffdrive_command.py\" \"${CMAKE_INSTALL_PREFIX}/share/${PROJECT_NAME}/launch/diffdrive.launch.py\" \"${CMAKE_INSTALL_PREFIX}/share/${PROJECT_NAME}/launch/diffdrive_model.py\" \"${CMAKE_INSTALL_PREFIX}/share/${PROJECT_NAME}/worlds/diffdrive_validation.world\")")
+
+install(CODE "file(REMOVE \"${CMAKE_INSTALL_PREFIX}/share/${PROJECT_NAME}/worlds/indoor.sdf\")")

@@ -11,6 +11,9 @@ MODES=('baseline','v1_a','v1_b')
 
 
 def motion_time(points, yaw, goal_yaw, vx, wz, cfg, speed=1.2, yaw_rate=1.5, look_seconds=1.4):
+    if cfg.get('nbv_backend','python')=='cpp':
+        from cpp_nbv import library
+        return library().motion_time(np.asarray(points,float).reshape(-1,2).tolist(),yaw,goal_yaw,vx,wz,cfg,speed,yaw_rate,look_seconds)
     points=np.asarray(points,float).reshape(-1,2)
     delta=np.diff(points,axis=0);length=np.linalg.norm(delta,axis=1)
     delta=delta[length>1e-8];length=length[length>1e-8]
@@ -70,6 +73,8 @@ def thermal_union(weights,covered,resolution):
 
 
 def future_value(grid,v,manager,cfg):
+    native=getattr(grid,'_nbv_native',None)
+    if native is not None:return native.future(v,manager,cfg)
     occ=grid.occupancy();x,y=v.cell;r=max(1,int(2./grid.res))
     # Only observed first-unknown boundaries count, never hidden floor area.
     boundary={(a,b) for a,b in v._visibility[1] if abs(a-x)<=r and abs(b-y)<=r and occ[b,a]<0 and
@@ -86,13 +91,18 @@ def rank(planner,v,grid,pose,raw):
     points=[grid.world(c) for c in v.path]
     model=motion_time(points,pose[2],v.yaw,*getattr(planner,'motion_state',(0.,0.)),cfg,planner.speed,planner.yaw_rate,
                       planner.look_time.predict(0.)['expected_seconds'])
+    native=getattr(grid,'_nbv_native',None)
+    if native is not None:
+        result=native.rank(v,grid,raw,old,model,cfg);accepted=result.pop('accepted')
+        v.utility=result['score'];result.update(thermal_centric_mode=mode,motion_time=model)
+        v.components.update(result);return accepted
     now=thermal_union(getattr(v,'_thermal_weights',{c:1. for c in v._visibility[0]}),grid.covered,grid.res)
     future=future_value(grid,v,planner.room_manager,cfg) if mode=='v1_b' else 0.
     target=cfg.get('target_equivalent_m2',4.)*raw/(1.+raw)
     expected=now+target+cfg.get('future_weight',.7)*future
     # Time is charged only here. Revisit is a bounded history cost; original
     # risk remains diagnostic and all clearance/rollout checks stay hard gates.
-    visits=getattr(planner.room_manager,'cell_visits',None)
+    visits=getattr(planner.room_manager,'traversed_cells',None)
     from path_navigation import route_cells
     cells=route_cells(v.path)
     repeated=sum(bool(visits[y,x]) for x,y in cells)/max(1,len(cells)) if visits is not None else 0.
@@ -111,10 +121,24 @@ def rank(planner,v,grid,pose,raw):
         gain=now/(now+cfg['gain_scale_m2']),coverage_basis='thermal_calibrated_known_free_quality_union')
     portals=getattr(planner.room_manager.topology,'portals',[])
     v.components['new_topology_opportunity']=bool(mode=='v1_b' and future>cfg['min_gain_m2'] and any(p.get('wall_supported',False) and p.get('traversable',False) and not p.get('tentative',True) and p.get('passed_count',0)==0 and local in p.get('rooms',[]) and region in p.get('rooms',[]) and local!=region and any(math.dist(c,p['cell'])*grid.res<=max(grid.res,p.get('width_m',0.)/2) for c in cells) for p in portals))
-    return bool(expected>=cfg['min_gain_m2'] and utility>cfg['min_score'])
+    move=v.action=='MOVE'
+    minimum=max(cfg['min_gain_m2'],cfg.get('min_move_gain_m2',.45) if move else cfg['min_gain_m2'])
+    if move:
+        minimum+=cfg.get('thermal_move_gain_per_meter_m2',.15)*old['path_m']
+        minimum+=cfg.get('thermal_repeated_gain_per_meter_m2',.20)*old['path_m']*repeated
+    # An actual localized inspection or observed new topology may justify travel.
+    important=(raw>=cfg.get('thermal_important_inspection_gain',.15) or v.components['new_topology_opportunity'])
+    direct=now+target
+    productive=(direct>=minimum and direct/(model['seconds']+cfg.get('utility_time_floor_s',3.))>=cfg.get('thermal_min_direct_gain_per_second',.025))
+    if important:productive=expected>=cfg['min_gain_m2']
+    v.components.update(minimum_direct_gain_m2=minimum,direct_gain_m2=direct,
+        productive_task=bool(productive),important_task=bool(important),
+        productivity_rejection='' if productive else 'insufficient direct gain for travel/time')
+    return bool(productive and expected>=cfg['min_gain_m2'] and utility>cfg['min_score'])
 
 
-def branch_choice(available,local,destination):
+def branch_choice(available,local,destination,cfg=None):
+    cfg=cfg or {}
     # Important fresh, localized inspection may preempt; history alone cannot.
     best=max(available,key=lambda k:available[k].utility)
     committed=destination if destination in available else local if local in available else None
@@ -122,7 +146,10 @@ def branch_choice(available,local,destination):
         urgent=available[best].components.get('inspection_gain',0.)>=.35
         significant=available[best].utility>2*available[committed].utility+.02
         topology=available[best].components.get('new_topology_opportunity',False)
-        if not ((urgent or topology) and significant):return committed
+        # Ordinary search can release the branch when another region is clearly
+        # more productive; a small difference still retains the current branch.
+        better=available[best].utility>cfg.get('thermal_branch_release_ratio',2.)*available[committed].utility+cfg.get('thermal_branch_release_margin',.03)
+        if not (((urgent or topology) and significant) or better):return committed
     return best
 
 
@@ -162,18 +189,26 @@ def exit_lookahead(planner,grid,pose):
             second=NBVViewpoint(nxt.cell,nxt.yaw,set(),route,'LOOK' if same else 'MOVE')
             second._visibility,_=planner.execution_visibility(grid,second_pose,second,views,occ)
             first_weights=getattr(v,'_thermal_weights',{})
-            weights={c:max(0.,q-first_weights.get(c,0.)) for c,q in second._thermal_weights.items()}
-            marginal=thermal_union(weights,grid.covered,grid.res)
+            native=getattr(grid,'_nbv_native',None)
+            if native is None:
+                weights={c:max(0.,q-first_weights.get(c,0.)) for c,q in second._thermal_weights.items()}
+                marginal=thermal_union(weights,grid.covered,grid.res)
             model=motion_time([grid.world(c) for c in route],v.yaw,nxt.yaw,0.,0.,planner.cfg,planner.speed,planner.yaw_rate,planner.look_time.predict(0.)['expected_seconds'])
             seen_ids={t['target_id'] for t in v.components.get('inspection_terms',[])}
-            novel_raw=sum(t.get('gain',0.) for t in nxt.components.get('inspection_terms',[]) if t['target_id'] not in seen_ids)
-            target=planner.cfg.get('target_equivalent_m2',4.)*novel_raw/(1.+novel_raw)
+            novel_terms=[t.get('gain',0.) for t in nxt.components.get('inspection_terms',[]) if t['target_id'] not in seen_ids]
+            if native is None:
+                novel_raw=sum(novel_terms);target=planner.cfg.get('target_equivalent_m2',4.)*novel_raw/(1.+novel_raw)
             future=future_value(grid,second,manager,planner.cfg)
             current_unknown=getattr(v,'_visibility',(set(),set()))[1];next_unknown=second._visibility[1]
-            novelty=1.-len(current_unknown & next_unknown)/max(1,len(next_unknown))
-            next_gain=marginal+target+planner.cfg.get('future_weight',.7)*future*novelty
+            if native is not None:marginal,target,novelty,next_gain=native.next_gain(first_weights,second._thermal_weights,current_unknown,next_unknown,novel_terms,planner.cfg.get('target_equivalent_m2',4.),future,planner.cfg.get('future_weight',.7))
+            else:
+                novelty=1.-len(current_unknown & next_unknown)/max(1,len(next_unknown))
+                next_gain=marginal+target+planner.cfg.get('future_weight',.7)*future*novelty
             paired=(v.components['expected_task_gain']+.25*next_gain)/(v.components['time_seconds']+planner.cfg.get('utility_time_floor_s',3.)+.25*model['seconds'])-v.components['revisit_cost']-v.components.get('task_switch_cost',0.)
             bonus=max(0.,min(.25*max(0.,base),paired-base))
+            if planner.cfg.get('nbv_backend','python')=='cpp':
+                from cpp_nbv import library
+                paired,bonus=library().pair_utility(base,v.components['expected_task_gain'],next_gain,v.components['time_seconds'],model['seconds'],v.components['revisit_cost'],v.components.get('task_switch_cost',0.),planner.cfg.get('utility_time_floor_s',3.))
             options.append((bonus,nxt,model,paired,marginal,target,path_signature(route)))
             if len(options)>=2:break
         if options:

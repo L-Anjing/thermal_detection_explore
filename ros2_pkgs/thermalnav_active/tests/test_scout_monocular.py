@@ -30,4 +30,9 @@ class DiffDriveTests(unittest.TestCase):
         import yaml
         cfg=yaml.safe_load((ROOT/'ros2_pkgs/thermalnav_active/config/nbv.yaml').read_text());p=TargetAwareNBV(cfg,clock=lambda:1.)
         packet=dict(frame='odom',stamp=1.,targets=[],camera=dict(modality='thermal_monocular_lidar',localization_method='lidar_projection',rotation=np.eye(3).tolist(),offset=[0,0,0],K=[[100,0,50],[0,100,50],[0,0,1]],width=100,height=100));self.assertTrue(p.accept_targets(packet))
+    def test_fortress_contact_topic_matches_existing_bridge_and_stop_adapter(self):
+        sdf,_=model(load_config(ROOT/'config/robot_scout_mini.yaml'))
+        sensor=sdf.find(".//sensor[@name='chassis_contact']")
+        self.assertEqual(sensor.findtext('contact/topic'),'/sim/chassis_contacts')
+        self.assertEqual(sensor.findtext('topic'),sensor.findtext('contact/topic'))
 if __name__=='__main__':unittest.main()

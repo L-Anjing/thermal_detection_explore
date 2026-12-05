@@ -1,0 +1,130 @@
+ThermalNav — Detection-Aware Autonomous Exploration 方法与研究状态
+更新：2026-12-05
+
+一、研究定位
+
+目标是在未知区域内，根据传感器对目标的可检测性，统一决定去哪里探索、在哪里观察、何时补充观察，并在预算和安全约束下返回起点。热成像人体搜索是应用；推广到火源、泄漏或设施检查尚属研究设想。
+
+老师的主线：结合 VLFM 启发的 Frontier 探索框架与 BAMOS 启发的检测模型/信念更新，将探索未知空间和搜索目标统一到机器人已经可靠感知与尚未可靠感知的状态中。
+
+当前：可运行的探索/导航底座 + 部分 V1 概率基线。不是已完成的 VLFM 复现，也不是 V3–V5 方法。工程 v1_b、Next-NBV Prefetch V2、Search Map Stage 1、Detection-Aware Stage 2 与老师 V0–V5 编号无自动对应关系。
+
+二、统一工程底座
+
+SCOUT MINI / ROS2 Humble / Gazebo Fortress / 单目 Thermal / LiDAR
+→ Occupancy BEV、地面净空、Thermal Coverage、热异常定位与记忆
+→ ROSE2、Stable Region、几何确认通道、Region Memory
+→ racer_route_v1 区域路线
+→ 同一套 Frontier / LOOK / 区域补漏 / 目标检查 / 位置+yaw 候选
+→ v1_b 正式收益与异步 C++ NBV
+→ A*、安全平滑、RPP、原任务状态机及真实新热帧验收。
+
+几何计算与 NBV 工作进程使用独立快照，主节点保留任务与地图提交。Python 计算实现用于参考/回归，不另维护生产探索器。Prefetch OFF 是串行交接对照，生产只维护 Prefetch V2，默认关闭；它隐藏规划等待，不替代真实观察或跨 NBV 连续路径交接。
+
+完整矩形车身、Unknown阻挡、转向与制动扫掠、有效接路、故障停止以及0.3秒墙钟 Command Lease保持原语义。底层控制与长期停滞不在工程瘦身中重写。
+
+当前 Gazebo 模型位姿不是 LiDAR SLAM；LiDAR是碰撞射线近似，不复现真实Livox扫描。尚未迁移Isaac Sim、接入TherVideo或接入经验证的真实热人体检测器。上述接口保留，可在统一底座上替换。
+
+本次整理已移除生产 VLM请求/Prompt/语义输入/图像准备及旧启动别名；几何Region Intent共享逻辑保留。真实检测器、Odometry/TF、相机标定与时间戳接口保留，没有为未来V2–V5创建占位框架。
+
+三、当前概率搜索定义
+
+Occupancy：Free / Occupied / Unknown，表示LiDAR几何。
+Thermal Coverage：真实相机观察代理，与人体搜索执行结果不同。
+C(x)：有效潜在检测机会，即使检测器缺失也可增长。
+E(x)：检测器在有效匹配图像上成功执行后积累的证据。
+b(x)：独立栅格Bernoulli目标存在信念，近似空间分布，不是人数。
+
+当前机器人观测模型：
+PD(x|q)=p_base，或 p_base×exp(-distance/decay)。
+有效范围由标定FOV、量程、已测Free和BEV射线遮挡约束。距离参数未由真实热红外数据校准，二维遮挡不能描述真实三维人体可见比例。
+
+潜在机会：C_new=C_old+(1-C_old)×PD。
+有效、去重的成功检测执行以相同形式累计E。
+仅对valid_no_detection：
+b_new=b_old×(1-PD)/(1-b_old×PD)。
+当前为简化无误报负似然；b=PD=1的不可能负观测保留原值，避免0/0。
+
+先验按参考面积换算：
+b0(res)=1-(1-prior)^[(res/reference_res)^2]，默认reference_res=0.2m。
+这是近似空间模型，不保证原始栅格和跨分辨率严格相同，更不能直接解释为人数。
+
+消息必须匹配被接受图像的image_stamp和optical_frame，并通过ROS/墙钟有效期检查。失败、缺失、过期、无效图像/TF不得作为有效未检出。完整相机位姿去重抑制重复消息与同视点重访；失败后允许重试。视点新颖性仅近似处理相关性，不保证统计独立。
+
+正检测：保留detected状态及模拟带噪质心/协方差；尚未建立正定位似然、后验融合和实例关联。因此可增加E，不提升局部b，也不作整幅FOV的负更新。旧热异常记忆和LiDAR定位可复用，但suspected_person不等于已确认人体或V2多目标概率滤波。
+
+四、模拟闭环与影子收益
+
+模拟器独立持有静态person_*真值，使用图像时刻TF、相机标定、FOV、BEV遮挡及自己的PD模型产生检测、未检出、漏检、失败、丢失与定位噪声，支持seed。机器人与模拟传感器分别配置，可测试模型匹配和失配。
+
+结果走独立mock接口，source=mock，不冒充真实检测器。真实入口为/thermalnav/search/observations；模拟入口为/thermalnav/search/mock_observations。GT及漏检标签只在传感器/评估器中，不向规划器提供真实目标数量或不可见位置。
+
+原候选集合的影子检测收益：
+G_det(q)=Σ_x b(x)×PD(x|q)。
+PD_path(x)=1-Π_k[1-PD(x|q_k)]。
+G_det(path)=Σ_x b(x)×PD_path(x)。
+
+沿途采样复用现有adaptive_samples和C++可见性，先保留终点，按真实相机位姿规则去重，并排除已成功执行视点；不能将密集帧全部视为独立观测。预测只存在于packed规划快照，不写C/E/b或真实Coverage。
+
+同时比较v1_b、终点检测收益和路径检测收益，记录几何/热观察收益及运动成本。当前G_det仅是可检测栅格信念质量代理，不是人数或BAMOS原始互信息，也未替换正式utility。检测项主要作用于已知可见空间，后续仍须保留几何探索项。
+
+五、老师V0–V5的对应与缺口
+
+V0：VLFM-inspired Frontier Framework + Thermal Detector。
+已有几何/Frontier/导航底座和热异常、mock接口；尚无统一验收的VLFM适配基线与真实热人体检测器。先明确保留VLFM哪些框架机制，统一检测器、LiDAR里程计/建图及任务接口。不能将v1_b直接改名为V0。
+
+V1：V0 + BAMOS-inspired Detection Model + Belief Updating。
+已有简化PD、有效负观测、独立信念、执行证据、模型失配实验和shadow排序。需补齐正观测似然、定位有效性、误报/漏检影响、概率校准及完整基线验收。这是当前主要工作阶段。
+
+V2：V1 + Multi-Target Representation。
+需目标实例身份、存在概率、位置不确定性、重复关联与未定位正检测状态。旧目标记忆提供接口，但尚无完整多人体概率表示；不从GT读取人数。
+
+V3：V2 + Thermal-specific Detectability + Search Completeness（贡献一候选）。
+需基于温差/背景、像素尺度、距离、视角、遮挡比例、运动模糊等可测量因素标定检测概率及适用范围，以实际执行证据评估剩余搜索风险。
+几何覆盖、C或低平均b均不能单独证明完成；持续遮挡、不可达和模型外状态须保留未知/未完成。
+
+V4：V3 + Joint Viewpoint Selection（贡献二候选）。
+复用统一位置/yaw候选、沿途/终点观测、有限前瞻和路径计算，联合继续探索、补充观察与目标检查。明确几何收益、检测收益、实例不确定性与运动成本的量纲或约束，完成冻结回放与正式控制对照后才让检测项选点。当前shadow不是已完成的联合策略。
+
+V5：V4 + Multi-Step Return-Constrained Optimization（贡献三候选）。
+需候选序列、任务预算、安全余量和回起点成本的滚动优化，维护可行返航方案并实测返回起点。现有区域路线前瞻、v1_b第二步和Prefetch都不等于该方法；当前无经验证的任务级返航闭环。
+
+三项贡献均需实验和相关工作比较支持，不能由组件组合直接宣布创新成立。本次工程整理不实现这些缺失算法。
+
+六、VLFM取舍与推进顺序
+
+RGB-D地图按老师要求换为LiDAR地图；Frontier框架保留或适配。BLIP-2值图换为Detection-Aware Search Map；GroundingDINO/SAM换为统一热人体检测器；对象定位扩为多人假设；学习式PointNav换为当前几何导航；单目标终止换为任务完整性评估；Homing扩为预算约束下的返航规划。
+
+第一步：冻结共享底座和V0。处理已复现的长期导航停滞，验收统一LiDAR SLAM与检测接口。保留Gazebo开发回归；老师指定Isaac Sim + TherVideo为后续目标，另设迁移阶段验证热数据与接口，不在本次清理实现。
+第二步：补齐V1正负观测闭环，再做V2实例表示。
+第三步：V3先建立热可检测性和完整性指标，再在V4接入正式联合决策。
+第四步：V5加入多步预算与返航约束；跨NBV连续交接作为独立执行能力验收，不通过放宽安全或取消真实观察实现。
+
+各论文版本共用SLAM/Odometry、Detector、地图、候选/可见性、几何规划、控制安全、仿真器与评估接口，按配置改变方法。区域机制和Prefetch保持一致或单独消融。不能拿Gazebo的V0直接对比Isaac的V3/V5，也不能把传感器seed当作整个物理仿真已确定。
+
+七、证据、指标与边界
+
+历史Stage 2：470项完整回归通过；队列修复后27项相关回归通过，二者有重叠。6次冻结OFF/ON选点及候选完全相同，终点/路径榜首4次不同；影子计算P50/P95约110.5/127.8ms。三个约60秒受控Gazebo用例导航失败0。单目标轮为3正检测、55有效未检出、10失败，评估器漏检3。
+
+模型敏感性：同一组传感器事件，机器人PD=0.2/0.4/0.8时已执行栅格平均后验0.06849/0.04511/0.01955；说明乐观模型更快压低信念，不是热红外校准准确率。
+
+工程清理的本次回归、冻结数组/候选对照和运行结果单独记录于log/mainline_cleanup/，不得用历史结果冒充本次验证。README维护启动和当前验证结论，此文仅维护方法与研究阶段。
+
+长时问题：GUI演示约365.7仿真秒触发实测侧滑/制动间隙保护，约381秒FOLLOW无进展取消后长期SEARCHING_FRONTIER；出现过约12.6秒规划后快照过期。未有当次非空接触证据，不能宣布真实碰撞。短测通过不代表长时恢复、整栋建筑搜索或返航可靠。
+
+实验至少覆盖无/单/多目标、多个布局与重复运行、漏检/误报、失败/缺失、遮挡、重复视点和模型失配。GT仅用于传感器/独立评估，完成判定不依赖真实人数已知。
+主指标包括目标召回/首次发现时间、实例重复/误报与定位误差、PD/后验校准、完成时漏搜风险、实际执行覆盖、单位时间/运动的搜索收益、路径/预算、返航成功率、导航失败/接触/安全门控及NBV/控制开销。
+真实检测标定、真实正后验、多目标与返航尚未验收；完整系统CPU百分比和独占RSS未测。未执行实验明确NOT RUN。
+
+主要证据入口：README.md；log/search_belief_stage1/；log/detection_stage2/；log/nbv_prefetch/；log/nbv_prefetch_v2/；log/continuous_exploration_diagnosis/。
+已有参考：BAMOS https://github.com/gokyeongryeol/BAMOS；论文 https://arxiv.org/html/2611.15689v1；VLFM https://github.com/rai-opensource/vlfm。
+老师指定的后续热仿真方向：https://github.com/thervidanon/thervideo。
+文中V0–V5来自老师给出的路线；相关工作的年份和创新归属未在本次工程整理重新核实。
+
+八、Hybrid 2D–3D（Stage 3A–E，本地算法阶段）
+
+新增稀疏概率占据与热表面属性，2D导航/区域/候选/执行链保持原样；默认关闭，3D收益仅影子评分。联合单目标信念为 absent + 未分配支撑面 + site×posture×size×yaw，姿态不是人数。支撑依据测量局部水平表面；新增支撑的先验分配近似有发现顺序敏感性。正观测采用带误报项的定位高斯似然，无定位正观测只更新二元事件；负观测按各状态PD更新。C=机会，E=成功执行证据，b=联合目标质量，各层独立。
+
+概率射线假设体素独立，Unknown保留不确定性；只豁免精确表面端点体素。Gdet=sum(pi*PD)；IG=H(sum(pi*r))-sum(pi*H(r))，r=f+(1-f)*PD，包含缺席和未分配状态；IG是检测事件互信息，不是Gdet或完整连续位置熵。路径使用已有采样与视点去重后累积，仍有条件独立近似。热PD代理使用实测背景和配置的未知目标强度分布，未完成真实热检测校准。
+
+外部仿真只经ROS2传感器/检测接口连接；不读Isaac/USD/语义或人体真值。原始合成L16不是摄氏温度。实现与验证命令见README Hybrid节；本地人工场景、冻结2D等价性与构建证据位于log/hybrid_stage3/。服务器Isaac/GPU及300/900秒验证NOT RUN。本阶段仍是部分V1概率基线，不代表老师V2–V5已实现。

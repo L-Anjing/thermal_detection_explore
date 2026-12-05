@@ -45,10 +45,4 @@ class BEVDebugTests(unittest.TestCase):
         self.assertTrue(target_display['Namespaces']['thermal_target_position']);self.assertFalse(target_display['Namespaces']['thermal_target_uncertainty'])
         self.assertEqual(sum(d['Class']=='rviz_default_plugins/Path' for d in displays),2)
 
-    def test_rviz_thermal_is_image_only_geometry_has_regions(self):
-        for name in ('active.rviz','active_debug.rviz'):
-            ds=yaml.safe_load((Path(__file__).resolve().parents[1]/'config'/name).read_text())['Visualization Manager']['Displays']
-            maps=[d.get('Topic',{}).get('Value') for d in ds if d.get('Class')=='rviz_default_plugins/Map' and d.get('Enabled')]
-            self.assertIn('/thermalnav/bev',maps);self.assertNotIn('/thermalnav/camera_bev',maps);self.assertNotIn('/thermalnav/visual_coverage',maps)
-            self.assertTrue(any(d.get('Topic',{}).get('Value')=='/thermalnav/thermal_bev_debug' and d['Class']=='rviz_default_plugins/Image' for d in ds))
 if __name__=='__main__':unittest.main()

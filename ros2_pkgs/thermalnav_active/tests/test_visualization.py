@@ -2,6 +2,19 @@ import sys
 from pathlib import Path
 import unittest
 import numpy as np
+
+def test_batched_voxel_display_matches_scalar_float32_bytes_and_never_changes_evidence():
+    from active_visualization import voxel_debug_points
+    from active_core import Grid
+    g=Grid(.2,30);g.ground.normal=np.array([.03,-.02,.999]);g.ground.offset=.04
+    g.obstacle_voxels={(2,3,4):.79,(5,6,7):.8,(7,8,9):3.,(9,2,1):1.2}
+    before=g.obstacle_voxels.copy();expected=[]
+    for (x,y,h),evidence in g.obstacle_voxels.items():
+        if evidence<.8:continue
+        wx,wy=g.world((x,y));expected.append((wx,wy,g.ground.ground_z(wx,wy)+(h+.5)*.1/g.ground.normal[2]))
+    assert voxel_debug_points(g).astype('<f4').tobytes()==np.asarray(expected,dtype='<f4').tobytes()
+    assert g.obstacle_voxels==before
+    g.obstacle_voxels={};assert voxel_debug_points(g).shape==(0,3)
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
 from active_visualization import project_scan,ActiveVisualization,display_candidates
 from active_core import Grid,Viewpoint
@@ -29,6 +42,11 @@ class VisualizationTests(unittest.TestCase):
             self.assertEqual([p.header.stamp.sec for p in planar.poses],[1,2,3])
             self.assertEqual(planar.poses[-1].pose.position.x,vis.trace[-1].pose.position.x)
             self.assertIsNot(planar.poses[-1],vis.trace[-1])
+            cached=planar.poses[-1]
+            vis.publish_trajectory(Time(seconds=11).to_msg())
+            self.assertIs(published['/thermalnav/trajectory'].poses[-1],cached)
+        vis.trace=vis.trace[-1:];vis.publish_trajectory(Time(seconds=12).to_msg())
+        self.assertEqual(len(vis.planar_cache),1)
 
     def test_projection_rejects_rear_outside_and_occluded_returns(self):
         R=np.array([[0,0,1],[-1,0,0],[0,-1,0.]])
@@ -145,3 +163,25 @@ class MarkerLifecycleTests(unittest.TestCase):
         self.assertTrue(any(m.ns=='selected' and m.action==Marker.DELETE for m in published['/thermalnav/markers'].markers))
 
 if __name__=='__main__':unittest.main()
+
+
+class DisplayVoxelOwnershipTests(unittest.TestCase):
+    def test_fifo_eviction_and_input_buffer_ownership_are_bounded(self):
+        from collections import OrderedDict
+        from unittest.mock import patch
+        g=Grid(size=20)
+        node=SimpleNamespace(grid=g,frame='odom',create_publisher=lambda *a:SimpleNamespace(get_subscription_count=lambda:0,publish=lambda _:None),create_subscription=lambda *a:None)
+        vis=ActiveVisualization(node)
+        self.assertIsInstance(vis.voxels,OrderedDict)
+        points=np.array([[1.,2.,.5],[2.,3.,.6]])
+        with patch.object(vis.surface,'update',return_value=np.zeros(len(points),np.int8)):
+            vis.on_scan(points,np.array([0.,0.,.5]),1.)
+        saved=[p.copy() for p in vis.voxels.values()];points[:]=99.
+        for actual,expected in zip(vis.voxels.values(),saved):np.testing.assert_array_equal(actual,expected)
+        # Updating an existing key must not move it to the newest position.
+        first=next(iter(vis.voxels));vis.voxels[first]=saved[0].copy()
+        self.assertEqual(next(iter(vis.voxels)),first)
+        vis.voxels=OrderedDict((i,np.array([float(i),0.,0.])) for i in range(80002))
+        with patch.object(vis.surface,'update',return_value=np.empty(0,np.int8)):
+            vis.on_scan(np.empty((0,3)),np.array([0.,0.,.5]),2.)
+        self.assertEqual(len(vis.voxels),80000);self.assertEqual(next(iter(vis.voxels)),2)

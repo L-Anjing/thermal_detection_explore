@@ -1,12 +1,10 @@
-"""Console-only behavior: passive status, throttling, relay and VLM telemetry."""
+"""Console-only behavior: passive status, throttling, relay and sensitive-text redaction."""
 import copy,json,os,signal,subprocess,sys,tempfile,time,unittest
 from pathlib import Path
 from unittest.mock import patch
 import numpy as np
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
 from console_events import ConsoleEvents,ExplorationConsole,safe_text
-from vlm_client import VLMClient
-from semantic_core import digest
 
 
 class ConsoleTests(unittest.TestCase):
@@ -30,20 +28,7 @@ class ConsoleTests(unittest.TestCase):
         self.now[0]=11.;display.update(self.status,23.)
         self.assertEqual(sum('[PROGRESS]' in s for s in self.lines),2)
 
-    def test_vlm_return_is_distinct_from_actual_adoption(self):
-        d=ExplorationConsole(self.events);d.update(self.status,1.)
-        self.assertFalse(any('[APPLY]' in s for s in self.lines))
-        self.status['nbv']['room_memory']['selection']['source']='rgb_vlm';d.update(self.status,2.);d.update(self.status,3.)
-        self.assertEqual(sum('[APPLY]' in s for s in self.lines),1)
 
-    def test_legacy_fusion_source_is_not_mislabeled_as_v4_adoption(self):
-        self.status['nbv']['room_memory']={}
-        self.status['semantic']=dict(mode='geometry_semantic_fusion',applied=True,reason='fresh_region_semantics')
-        self.status['nbv']['selected'].update(semantic_adjustment=.15,semantic_reason='visible access')
-        ExplorationConsole(self.events).update(self.status)
-        self.assertTrue(any('来源=geometry_semantic_fusion' in s for s in self.lines))
-        self.assertTrue(any('选中候选含语义调整' in s for s in self.lines))
-        self.assertFalse(any('[APPLY]' in s for s in self.lines))
 
     def test_off_verbose_wait_throttle_and_pending_outcome(self):
         silent=[];ExplorationConsole(ConsoleEvents('off',silent.append)).update(self.status)
@@ -58,13 +43,10 @@ class ConsoleTests(unittest.TestCase):
 
     def test_event_pipeline_results_and_sensor_blocking_are_visible_and_deduplicated(self):
         room=self.status['nbv']['room_memory']
-        room['event_vlm']=dict(requests=4,valid=2,failures=1,stale=1,pending=False,provider_error=None)
         room['segmentation_backend']=dict(source='rose2',error='',regions_from_rose2=2,provisional_regions=1,responses=8,failures=1)
         self.status['diagnostic']='BLOCKED: stale monocular thermal pair'
         before=copy.deepcopy(self.status);display=ExplorationConsole(self.events)
         for _ in range(4):display.update(self.status,12.)
-        self.assertEqual(sum('[EVENT_VLM]' in s for s in self.lines),1)
-        self.assertTrue(any('请求=4 有效=2' in s for s in self.lines))
         self.assertTrue(any('[SEGMENT]' in s and 'ROSE2区=2' in s for s in self.lines))
         self.assertEqual(sum('[BLOCKED]' in s for s in self.lines),1)
         self.assertEqual(before,self.status)
@@ -74,7 +56,7 @@ class ConsoleTests(unittest.TestCase):
     def test_secrets_and_images_never_reach_terminal(self):
         secret='test-private-token'
         with patch.dict(os.environ,{'DASHSCOPE_API_KEY':secret}):
-            self.events.emit('VLM',secret+' sk-example_secret Bearer hidden-token data:image/jpeg;base64,YWJjZA==\n\x1b[31m')
+            self.events.emit('STATUS',secret+' sk-example_secret Bearer hidden-token data:image/jpeg;base64,YWJjZA==\n\x1b[31m')
         text=''.join(self.lines)
         for item in (secret,'sk-example_secret','hidden-token','YWJjZA==','\n','\x1b'):self.assertNotIn(item,text)
         self.assertIn('[redacted]',text);self.assertLessEqual(len(text),800)
@@ -93,32 +75,7 @@ class ConsoleTests(unittest.TestCase):
             finally:
                 if p.poll() is None:p.kill();p.wait()
 
-    def test_vlm_telemetry_cache_rejection_budget_and_no_extra_calls(self):
-        entries=[];cfg=dict(base_url='https://example.invalid/v1',model='mock',max_requests_per_run=2,min_call_interval_seconds=0)
-        region=dict(id='T0001',active=True,history={'valid_observations':0},evidence=[dict(valid=True,frame_id='F1',evidence_type='contextual')])
-        decision=dict(regions=[region],images=[dict(label='T0001 F1',frame_id='F1',region_id='T0001',rgb=np.zeros((12,12,3),np.uint8))],history=[],target_summary='unknown')
-        ctx=dict(session_id='test',task='search',task_id=digest('search'),map_version='map1',active_region='T0001')
-        valid=dict(intent='CONTINUE_CURRENT_REGION',selected_region_id='T0001',reason='visible access',evidence_type='contextual',confidence='medium',evidence_frame_ids=['F1'])
-        client=VLMClient(cfg,event_sink=lambda e,f:entries.append((e,f)));image=np.zeros((12,12,3),np.uint8)
-        def packet(result):return json.dumps(dict(choices=[dict(message=dict(content=json.dumps(result)))],usage={'total_tokens':23})).encode()
-        with patch.dict(os.environ,{'DASHSCOPE_API_KEY':'test-only'},clear=True),patch('vlm_client.urllib.request.build_opener') as opener:
-            response=opener.return_value.open.return_value.__enter__.return_value
-            response.read.side_effect=[packet(valid),packet(dict(valid,evidence_frame_ids=['WRONG']))]
-            a=client.select(image,image,decision,ctx,1.,force_offline=True,intent=True)
-            self.assertEqual(a['status'],'ok');self.assertEqual(client.select(image,image,decision,ctx,1.,force_offline=True,intent=True),a)
-            image[:]=20;b=client.select(image,image,decision,ctx,2.,force_offline=True,intent=True)
-            self.assertEqual(b['status'],'error');self.assertEqual(b['reason'],'ValueError')
-            image[:]=40
-            with self.assertRaisesRegex(RuntimeError,'budget'):client.select(image,image,decision,ctx,3.,force_offline=True,intent=True)
-            self.assertEqual(opener.return_value.open.call_count,2)
-        self.assertEqual([e for e,_ in entries],['request_start','response_valid','cache_hit','request_start','response_error','skipped'])
-        rejection=next(f for e,f in entries if e=='response_error')
-        self.assertEqual(rejection['validation_reason'],'wrong_region_or_frame_evidence')
-        self.assertNotIn('invalid_output_preview',rejection)
 
-    def test_logging_failure_does_not_change_client(self):
-        client=VLMClient({},event_sink=lambda *_:(_ for _ in ()).throw(RuntimeError('broken sink')))
-        client.note('test');self.assertEqual(client.calls,0)
 
 
 if __name__=='__main__':unittest.main()

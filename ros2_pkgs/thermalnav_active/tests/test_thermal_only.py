@@ -1,4 +1,4 @@
-"""Thermal-only coverage, dual-camera union and thermal VLM payload checks."""
+"""Thermal coverage, image validation and reference dual-camera union checks."""
 import base64
 import json
 import sys
@@ -13,7 +13,6 @@ from nbv_planner import predict_visibility
 from runtime_evidence import measured_visibility
 from thermal_observation import thermal_display,heading_view
 from target_aware import inspection_gain
-from vlm_client import VLMClient
 
 
 class ThermalOnlyTests(unittest.TestCase):
@@ -59,20 +58,5 @@ class ThermalOnlyTests(unittest.TestCase):
         del eye['right']
         self.assertEqual(inspection_gain(g,(0.,0.,0.,.7),eye,[target],10.,{})[0],0.)
 
-    def test_optional_vlm_receives_thermal_image_with_thermal_prompt(self):
-        client=VLMClient(dict(base_url='https://example.invalid/v1',model='test'))
-        captured={}
-        def request(messages,*args):captured['messages']=messages;return {'status':'stub'}
-        client._request=request
-        thermal=np.repeat(np.arange(60,dtype=np.uint8).reshape(6,10,1),3,axis=2)
-        context=dict(session_id='s',task_id='t',task='inspect',map_version='m')
-        decision=dict(regions=[],images=[],history=[],target_summary='uncertain')
-        client.select(thermal,np.zeros((6,10,3),np.uint8),decision,context,10.,force_offline=True)
-        messages=captured['messages'];self.assertIn('thermal',messages[0]['content'].lower())
-        self.assertIn('relative temperature',messages[0]['content'])
-        images=[c for c in messages[1]['content'] if c['type']=='image_url']
-        payload=base64.b64decode(images[1]['image_url']['url'].split(',')[1])
-        decoded=cv2.imdecode(np.frombuffer(payload,np.uint8),cv2.IMREAD_COLOR)
-        np.testing.assert_array_equal(decoded[:,:,0],decoded[:,:,1]);np.testing.assert_array_equal(decoded[:,:,1],decoded[:,:,2])
 
 if __name__=='__main__':unittest.main()

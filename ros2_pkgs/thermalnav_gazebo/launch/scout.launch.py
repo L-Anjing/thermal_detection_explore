@@ -38,13 +38,16 @@ def setup(context):
     if context.launch_configurations['headless']=='true':cmd+=['-s','--headless-rendering']
     cmd+=[path]
     sim=ExecuteProcess(cmd=cmd,output='screen')
-    bridges=['/clock@rosgraph_msgs/msg/Clock[ignition.msgs.Clock','/sim/cmd_vel@geometry_msgs/msg/Twist]ignition.msgs.Twist',r['odom_topic']+'@nav_msgs/msg/Odometry[ignition.msgs.Odometry','/sim/odom_tf@tf2_msgs/msg/TFMessage[ignition.msgs.Pose_V',t['image_topic']+'@sensor_msgs/msg/Image[ignition.msgs.Image',t['camera_info_topic']+'@sensor_msgs/msg/CameraInfo[ignition.msgs.CameraInfo','/sim/lidar/points@sensor_msgs/msg/PointCloud2[ignition.msgs.PointCloudPacked',f'/world/default/model/{sim_name}/link/{r["base_frame"]}/sensor/chassis_contact/contact@ros_gz_interfaces/msg/Contacts[ignition.msgs.Contacts']
+    # Fortress may omit global /clock when it detects another publisher. The
+    # world-scoped clock is always the authoritative source for this session.
+    clock_topic='/world/'+world.get('name','default')+'/clock'
+    bridges=[clock_topic+'@rosgraph_msgs/msg/Clock[ignition.msgs.Clock','/sim/cmd_vel@geometry_msgs/msg/Twist]ignition.msgs.Twist',r['odom_topic']+'@nav_msgs/msg/Odometry[ignition.msgs.Odometry','/sim/odom_tf@tf2_msgs/msg/TFMessage[ignition.msgs.Pose_V',t['image_topic']+'@sensor_msgs/msg/Image[ignition.msgs.Image',t['camera_info_topic']+'@sensor_msgs/msg/CameraInfo[ignition.msgs.CameraInfo','/sim/lidar/points@sensor_msgs/msg/PointCloud2[ignition.msgs.PointCloudPacked','/sim/chassis_contacts@ros_gz_interfaces/msg/Contacts[ignition.msgs.Contacts']
     if r.get('odometry_source')=='gazebo_model_pose_3d':bridges+=[r.get('wheel_odom_topic','/wheel/odom')+'@nav_msgs/msg/Odometry[ignition.msgs.Odometry']
     if r['type']=='scout_mini':
         bridges+=['/sim/joint_states@sensor_msgs/msg/JointState[ignition.msgs.Model'];remap_joints=[('/sim/joint_states','/joint_states')]
     else:remap_joints=[]
     if imu['enabled']:bridges+=[imu['topic']+'@sensor_msgs/msg/Imu[ignition.msgs.IMU']
-    remap=[('/sim/odom_tf','/tf'),('/sim/lidar/points',l['topic']),(f'/world/default/model/{sim_name}/link/{r["base_frame"]}/sensor/chassis_contact/contact','/sim/chassis_contacts')]
+    remap=[(clock_topic,'/clock'),('/sim/odom_tf','/tf'),('/sim/lidar/points',l['topic'])]
     remap+=remap_joints
     if context.launch_configurations['diagnostics']=='true':
         bridges+=['/world/default/dynamic_pose/info@tf2_msgs/msg/TFMessage[ignition.msgs.Pose_V'];remap+=[('/world/default/dynamic_pose/info','/evaluation/world_pose')]

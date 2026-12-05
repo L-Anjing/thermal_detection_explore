@@ -20,7 +20,7 @@ class ForwardTracker:
     def stop(self):self.v=0.;self.w=0.
 
     def step(self,pose,target,rotation_clear,body_speed=0.,dt=.1):
-        dt=max(.02,min(.2,dt));x,y,yaw=pose[:3]
+        dt=max(0.,min(.2,dt));x,y,yaw=pose[:3]
         if target is not None:
             self.move_yaw=math.atan2(target[1]-y,target[0]-x)
             error=wrap(self.move_yaw-yaw)

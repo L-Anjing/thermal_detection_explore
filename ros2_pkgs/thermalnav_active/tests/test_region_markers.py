@@ -105,16 +105,4 @@ class RegionMarkerTests(unittest.TestCase):
         vis.room_debug.get_subscription_count=lambda:0;vis.publish_rooms(Time(sec=2))
         self.assertEqual(len(published),1)
 
-    def test_main_and_debug_rviz_enable_layer_with_matching_namespaces(self):
-        folder=Path(__file__).resolve().parents[1]/'config'
-        for name in ('active.rviz','active_debug.rviz'):
-            config=yaml.safe_load((folder/name).read_text())
-            displays=config['Visualization Manager']['Displays']
-            region=next(r for r in displays if r.get('Topic',{}).get('Value')=='/thermalnav/room_debug')
-            self.assertTrue(region['Enabled']);self.assertTrue(region['Namespaces']['region_fill'])
-            self.assertTrue(region['Namespaces']['portal_measured']);self.assertTrue(region['Namespaces']['portal_logical'])
-            self.assertFalse(region['Namespaces']['region_map_extent'])
-            self.assertEqual(region['Topic']['Durability Policy'],'Transient Local')
-
-
 if __name__=='__main__':unittest.main()

@@ -69,5 +69,8 @@ def model(c,spawn=(0,0,0)):
         jp=add(sdf,'plugin',filename='ignition-gazebo-joint-state-publisher-system',name='ignition::gazebo::systems::JointStatePublisher');add(jp,'topic','/sim/joint_states')
         for names in joints.values():
             for name in names:add(jp,'joint_name',name)
-    contact=add(chassis,'sensor',name='chassis_contact',type='contact');add(contact,'always_on','true');add(contact,'update_rate',30);add(contact,'topic','/sim/chassis_contacts');add(add(contact,'contact'),'collision',chassis.find('collision').get('name'))
+    contact=add(chassis,'sensor',name='chassis_contact',type='contact');add(contact,'always_on','true');add(contact,'update_rate',30);add(contact,'topic','/sim/chassis_contacts')
+    detail=add(contact,'contact');add(detail,'collision',chassis.find('collision').get('name'))
+    # Fortress Contact reads contact/topic, rather than the generic sensor/topic.
+    add(detail,'topic','/sim/chassis_contacts')
     return sdf,E.tostring(urdf,encoding='unicode')

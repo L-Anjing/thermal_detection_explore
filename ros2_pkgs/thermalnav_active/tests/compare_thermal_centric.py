@@ -47,7 +47,7 @@ def compare(source,near_fill=False):
   # same frozen safe mask. No hidden unknown cells are promoted to Free.
   candidates=d['eligible_candidates'][:18]
   for label,mode,motion in (('baseline','baseline',True),('thermal_only','v1_a',False),('motion','v1_a',True),('future','v1_b',True),('branch_exit','v1_b',True)):
-   p=TargetAwareNBV(dict(cfg,thermal_centric_mode=mode,event_vlm_enabled=False,region_by_region_enabled=True),clock=lambda:stamp,speed=1.2,yaw_rate=1.5)
+   p=TargetAwareNBV(dict(cfg,thermal_centric_mode=mode,region_by_region_enabled=True),clock=lambda:stamp,speed=1.2,yaw_rate=1.5)
    if packet:p.target_packet=dict(stamp=packet['stamp'],camera=calibrated,targets=copy.deepcopy(packet['targets']))
    p.motion_state=state;p.original_views=views;p.room_manager.grid=g;p.room_manager.topology.labels=f['labels'];p.candidates=[];start=time.perf_counter()
    for old in candidates:

@@ -13,39 +13,20 @@ target_reliable_sigma_m: 0.8
 target_association_distance_m: 1.0
 target_uncertain_association_max_m: 2.5
 target_extra_positions: 8
-target_min_depth_m: 0.7
-target_max_depth_m: 10.0
-stereo_edge_tolerance_px: 2.0
 target_processing_interval_s: 0.5
 
-# Opt in via TARGET_CONFIG_FILE; false reproduces the existing Target-Aware baseline.
-region_by_region_enabled: false
+# Maintained mainline defaults; launch-time overrides are written to .runtime/.
+region_by_region_enabled: true
+region_segmentation_backend: rose2
 region_completion_coverage: 0.85
 region_completion_observations: 3
 region_stall_actions: 3
 region_candidate_stall_s: 15.0
 region_switch_hysteresis_s: 10.0
 region_deferred_retry_s: 30.0
-# Independent of the legacy semantic sidecar; no model requests by default.
-event_vlm_enabled: false
-event_vlm_backend: mock
-event_vlm_cooldown_s: 30.0
-event_vlm_event_cooldown_s: 60.0
-event_vlm_map_revision_tolerance: 3
-event_region_prior_weight: 0.15
-event_prior_ttl_s: 30.0
-event_frame_max_age_s: 3.0
-event_memory_max_age_s: 30.0
-timeout_seconds: 10.0
-max_requests_per_run: 2
-# HTTP backend reuses VLMClient and environment credentials/model overrides.
-base_url: https://dashscope.aliyuncs.com/api/v2/apps/protocols/compatible-mode/v1
-api_style: responses
-model: qwen3.8-omni-flash
-max_output_tokens: 384
 
-# Original start.sh keeps the unchanged A*/ForwardTracker baseline.
-smooth_navigation_enabled: false
+# Mainline path smoothing and curvature-aware lookahead tracking.
+smooth_navigation_enabled: true
 smooth_corner_trim_m: 0.9
 smooth_min_trim_m: 0.08
 smooth_sample_spacing_m: 0.05
@@ -53,9 +34,11 @@ lookahead_min_m: 0.35
 lookahead_max_m: 0.7
 lookahead_reaction_s: 0.5
 lookahead_max_cross_track_m: 0.45
+# Search the original <=1.2 m connectors first, then extend only if none certify.
+navigation_connector_max_m: 2.0
 
-# Mainline wrapper opts into these incremental layers; start.sh stays baseline.
-stable_region_tracking_enabled: false
+# Stable region identity and incremental ROSE2 updates.
+stable_region_tracking_enabled: true
 rose2_update_interval_s: 10.0
 rose2_min_update_interval_s: 5.0
 rose2_new_free_area_m2: 4.0
@@ -67,16 +50,9 @@ region_topology_confirmations: 2
 region_version_area_change_m2: 4.0
 region_reopen_unseen_area_m2: 1.0
 portal_association_distance_m: 0.8
-vlm_multimodal_enabled: false
-vlm_region_shadow_mode: true
-vlm_portal_tie_relative_margin: 0.2
-vlm_context_radius_m: 12.0
-vlm_context_image_size: 512
-vlm_context_map_image_delta_s: 1.0
-vlm_context_observation_age_s: 3.0
 
-# Incremental task/control fixes; mainline enables, EFFICIENCY_FIX=false rolls back.
-efficiency_fix_enabled: false
+# Task/control continuity and productive-task feedback.
+efficiency_fix_enabled: true
 align_reentry_rad: 0.65
 align_reentry_hold_s: 0.3
 inspection_task_stale_s: 30.0
@@ -98,8 +74,8 @@ thermal_path_max_samples: 6
 motion_acceleration_m_s2: 0.6
 motion_angular_acceleration_rad_s2: 0.8
 
-# Enabled by mainline launcher; original baseline entry remains unchanged.
-forward_near_fill_enabled: false
+# Shared camera-calibrated near-field visibility model.
+forward_near_fill_enabled: true
 
 initial_scan:
   enabled: true
@@ -110,3 +86,99 @@ initial_scan:
 
 # Actual body + outer tyre rectangle; inflation configured in robot YAML.
 rectangular_footprint_enabled: true
+
+# V1 travel must earn direct measured-space/inspection gain; Future alone cannot
+# justify repeated low-value moves. Units are m² per metre and m² per second.
+thermal_move_gain_per_meter_m2: 0.15
+thermal_repeated_gain_per_meter_m2: 0.20
+thermal_revisit_radius_m: 0.3
+thermal_min_direct_gain_per_second: 0.025
+thermal_important_inspection_gain: 0.15
+thermal_branch_release_ratio: 2.0
+thermal_branch_release_margin: 0.03
+
+# RACER-inspired single-robot region route guidance.
+region_route_mode: racer_route_v1
+coverage_route_horizon: 6
+coverage_route_urgent_gain: 0.35
+coverage_return_saving_s: 3.0
+
+# Asynchronous C++ compute; Python kernels remain the equivalence reference.
+nbv_backend: cpp
+nbv_cpp_threads: 4
+nbv_async: true
+nbv_result_max_age_s: 3.0
+
+# Motion-time next-NBV proposals; false preserves completion-then-plan fallback.
+nbv_prefetch_enabled: false
+nbv_prefetch_variant: v2 # Only V2 is installed; OFF remains the default comparison.
+nbv_prefetch_initial_planning_s: 2.0
+nbv_prefetch_margin_s: 0.5
+nbv_prefetch_cooldown_s: 1.0
+nbv_prefetch_max_age_s: 30.0
+nbv_prefetch_max_start_error_m: 0.5
+
+# Uncalibrated probability model; Stage 1 only computes/displays, never scores NBV.
+search_belief:
+  enabled: false
+  shadow_mode: true
+  mock_enabled: false
+  prior: 0.1
+  prior_reference_resolution_m: 0.2
+  execution_tracking: false
+  p_base: 0.4
+  model: distance_decay  # constant | distance_decay
+  max_range_m: 7.0
+  decay_length_m: 4.0
+  translation_m: 0.75
+  rotation_rad: 0.35
+  detection_timeout_s: 1.0
+
+# Independent Stage 2 diagnostic: ranks existing candidates, never selects one.
+detection_shadow:
+  enabled: false
+  shadow_mode: true
+  log_top_k: 5
+
+# Hybrid search world is independent of navigation and disabled by default.
+hybrid_world:
+  enabled: false
+  shadow_mode: true
+  shadow: true
+  thermal: true
+  belief: true
+  resolution_m: 0.10
+  threads: 4
+  range_m: 12.0
+  min_range_m: 0.25
+  surface_samples: 4
+  model: geometry
+  pd_max: 0.8
+  distance_scale_m: 10.0
+  area_scale_px: 400.0
+  side_floor: 0.5
+  sync_s: 0.10
+  timeout_s: 1.0
+  depth_tolerance_m: 0.15
+  existence_prior: 0.5
+  support_spacing_m: 1.0
+  support_min_z: -0.2
+  support_max_z: 1.1
+  unseen_support_area_m2: 100.0
+  posture_prior: [0.4, 0.25, 0.25, 0.1]
+  size_scales: [0.85, 1.15]
+  yaw_samples: [0.0, 1.5707963267948966]
+  false_positive: 0.01
+  position_model_std_m: 0.4
+  clutter_volume_m3: 1000.0
+  novel_translation_m: 0.5
+  novel_rotation_deg: 15.0
+  # Raw synthetic L16 units; these are uncalibrated assumptions, not Celsius.
+  thermal_source: synthetic_l16_raw
+  target_heat_mean: 40000.0
+  target_heat_std: 4000.0
+  heat_noise_std: 1000.0
+  display_hz: 1.0
+  display_stride: 2
+  display_range_m: 15.0
+  display_max_hypotheses: 100

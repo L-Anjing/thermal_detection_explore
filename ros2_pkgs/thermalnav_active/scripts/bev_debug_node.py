@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read-only view adapter; consumes published maps/markers, never writes planning state."""
 import json
+from array import array as ByteArray
 import numpy as np,rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile,DurabilityPolicy,qos_profile_sensor_data
@@ -11,6 +12,37 @@ from visualization_msgs.msg import MarkerArray,Marker
 from geometry_msgs.msg import Point
 from cv_bridge import CvBridge
 from bev_debug import geometry_debug,thermal_debug,crop_known
+
+
+def search_overlay(message, baseline):
+    """Keep the probability palette; let unchanged cells show the white BEV."""
+    values=np.asarray(message.data,np.int8)
+    visible=(values>0)&(values<99)&(values!=baseline)
+    output=OccupancyGrid();output.header=message.header;output.info=message.info
+    output.data=ByteArray('b',np.where(visible,values,0).astype(np.int8).tobytes())
+    return output
+
+
+def attach_search_overlays(node):
+    """Display-only topics; raw search maps and planner inputs stay untouched."""
+    retained=QoSProfile(depth=1,durability=DurabilityPolicy.TRANSIENT_LOCAL)
+    prior=[None]
+    belief=[None]
+    evidence_pub=node.create_publisher(OccupancyGrid,'/thermalnav/view/search_evidence',retained)
+    belief_pub=node.create_publisher(OccupancyGrid,'/thermalnav/view/target_belief',retained)
+    executed_pub=node.create_publisher(OccupancyGrid,'/thermalnav/view/executed_evidence',retained)
+    def publish_belief(message):
+        belief[0]=message
+        if prior[0] is not None:belief_pub.publish(search_overlay(message,prior[0]))
+    def status(message):
+        value=json.loads(message.data).get('search_belief',{}).get('cell_prior')
+        if value is not None:
+            prior[0]=int(np.rint(1+97*value))
+            if belief[0] is not None:publish_belief(belief[0])
+    node.create_subscription(OccupancyGrid,'/thermalnav/search_evidence',lambda m:evidence_pub.publish(search_overlay(m,1)),retained)
+    node.create_subscription(OccupancyGrid,'/thermalnav/executed_evidence',lambda m:executed_pub.publish(search_overlay(m,1)),retained)
+    node.create_subscription(OccupancyGrid,'/thermalnav/target_belief',publish_belief,retained)
+    node.create_subscription(String,'/thermalnav/active_status',status,retained)
 
 
 def same_grid(a,b):
@@ -68,6 +100,7 @@ class BEVDebug(Node):
     def __init__(self):
         super().__init__('thermalnav_bev_debug');self.grid=None;self.observation=None;self.markers=[];self.odom=None;self.path=None;self.trajectory=None;self.target_packet={};self.bridge=CvBridge();self.crop=self.declare_parameter('crop_unknown_border',True).value
         retained=QoSProfile(depth=1,durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        attach_search_overlays(self)
         self.geometry=self.create_publisher(Image,'/thermalnav/lidar_bev_debug',retained);self.thermal=self.create_publisher(Image,'/thermalnav/thermal_bev_debug',retained)
         self.raw_geometry=self.create_publisher(Image,'/thermalnav/lidar_bev_raw_debug',retained)
         self.coverage=self.create_publisher(MarkerArray,'/thermalnav/thermal_coverage_markers',retained)

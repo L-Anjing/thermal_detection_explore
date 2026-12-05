@@ -32,7 +32,6 @@ dist/
 *.o
 *.a
 assets/
-docs/
 
 .venv/
 
@@ -41,3 +40,6 @@ docs/
 
 # Local VLM shell settings contain credentials.
 /config/vlm_local.sh
+
+# Retired editor backups are never runtime configuration.
+*.bak
