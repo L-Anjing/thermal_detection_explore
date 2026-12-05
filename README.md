@@ -2,7 +2,6 @@
 
 面向 Detection-Aware Autonomous Exploration 的 SCOUT MINI 科研工程。一个公共入口 `start.sh`，共用地图、候选生成、二维导航与安全执行；Gazebo 用于本地回归，Isaac Sim 由独立服务器工程提供 ROS2 传感器接口。
 
-当前处于 **部分 V1 概率基线**。Hybrid Stage 3A–E 已完成本地算法实现，Detection-Aware 收益仍为 **shadow ranking**；正式选点使用 `v1_b`。工程 `v1_b`、Prefetch V2、Hybrid Stage 3 均不对应老师的论文版本编号，研究定义及 V0–V5 状态见 [method.txt](method.txt)。
 
 ## 1. 技术主线 Pipeline
 
@@ -174,38 +173,3 @@ JSON 状态为 `detected|valid_no_detection|error|timeout|invalid`。定位格�
 
 GT 只允许存在于独立模拟传感器/评估器，规划器不读取人体真值、人数或仿真语义。Gazebo mock 仍是静态 `person_*` 与二维 BEV 遮挡近似；传感器和机器人侧 PD 分别配置。外部合成热图的原始 L16 **不是摄氏温度**，算法不将其发布为真实温度或据此冒充人体检测器。
 
-### RViz、模型限制与主要代码
-
-唯一 `pipeline.rviz` 保留白色 LiDAR BEV、Region/通道、Thermal Coverage、候选/目标和路径；二维彩色 C/E/b 使用 `/thermalnav/view/` 只读显示。三维 raw cloud、Occupancy、热表面、目标假设、正定位协方差、相机视锥及诊断中心线均可独立开启，默认隐藏，受频率、步长、范围和订阅需求限制；headless 不构造三维显示消息。诊断中心线不是可见性真值。
-
-三维支撑投影位于 `/thermalnav/hybrid/{search_evidence,executed_evidence,target_belief}`：b 为二维格内联合质量之和；C/E 的显示编码为同格假设强度均值的 `1-exp(-mean)`。OccupancyGrid 是量化显示接口，不是精确浮点概率接口；显示不写回规划状态，也不表示搜索完成概率。
-
-| 模块 | `ros2_pkgs/thermalnav_active/` 内主要位置 |
-| --- | --- |
-| 感知 / 二维地图 / 热异常记忆 | `scripts/{scout_active,mapping_snapshot,native_mapping,active_core,thermal_lidar_node,target_memory}.py`、`src/geometry_mapping.cpp` |
-| 二维概率搜索 / 模拟检测 | `scripts/{search_belief,mock_search_sensor,detection_shadow}.py` |
-| 三维世界 / 目标信念 / 影子收益 | `src/world3d_bindings.cpp`、`scripts/{hybrid_world,hybrid_runtime,hybrid_shadow}.py` |
-| 区域 / NBV / 异步 / Prefetch | `scripts/{room_manager,stable_regions,coverage_route,target_aware,thermal_centric,async_nbv,nbv_prefetch}.py`、`src/{candidate_generator,nbv_core,inspection}.cpp` |
-| 导航 / 执行 / 安全 | `scripts/{path_navigation,control_executor,navigation_control,execution_observer,footprint_collision}.py`、`src/{path_smoothing,command_guard}.cpp` |
-
-三维技术选择参考 [BAMOS](https://github.com/gokyeongryeol/BAMOS)、[OctoMap](https://github.com/OctoMap/octomap)、[Nvblox](https://github.com/nvidia-isaac/nvblox) 与 [VLFM](https://github.com/rai-opensource/vlfm)。当前只有一套 CPU 稀疏体素生产后端，没有 CUDA 后端；服务器计算规模不受本机显存约束。支撑面先验的渐进分配近似存在发现顺序敏感性，未分配质量预测 PD=0；概率射线和新颖视点累积均有独立性近似。几何/热 PD 是待校准代理，尚非真实热红外检测模型。
-
-### 已有验证与尚未验收项
-
-以下为 Stage 3 已有实测；本次 README 整理未重跑算法实验。
-
-| 项目 | 结果 |
-| --- | --- |
-| 本地构建 / 回归 | 4 个 ROS2 包构建通过；完整回归 **440 PASS**，三维 27 项和相关启动/Prefetch 53 项复核通过（重叠，不相加） |
-| 冻结等价性 | 原 6 次规划 / 48 组数组精确一致；另 3 帧真实二维输入 + 人工三维假设，经 packed/异步求解后候选、utility、目标、路径及安全数组一致 |
-| Gazebo + mock + 三维影子 | 60.1 仿真秒，完成 2 MOVE，导航失败 0；接受 41 次有效未检出，存在概率约降至 0.4874；3 次失败未负更新 |
-| 正观测 | 定位/无定位正更新单测通过；短测唯一正检测发生于启动早期，未进入三维后验，实际正观测闭环未验收 |
-| 三维规模与后台开销 | 约 144 万已观测体素、4,770 块、体素负载约 97.7 MB（不含哈希/进程）；占据更新 P50/P95 185.9/241.8 ms，热融合 15.8/38.5 ms，可见性 1.17/14.77 ms |
-| 规划与控制 | 路径影子评分约 0.98–3.44 s；控制墙钟周期 P95/P99 143.5/164.8 ms，仍需服务器及长时评估 |
-| 集成验收范围 | 60 秒轮未达原验证器至少 3 次完成 MOVE 的门槛，不能标为全项 PASS；接触正控制、GUI、Isaac、GPU、300/900 秒实验 **NOT RUN** |
-
-独立接触评估器可发布 `/thermalnav/evaluation/contact_telemetry` JSON `contacts` 事件数；缺失记 NOT RUN，不能解释为零接触。冻结输入用于严格行为等价；不同仿真轨迹仅证明对应运行事实，不证明性能因果改善或长期可靠。
-
-既有长时问题包括 FOLLOW 无进展、安全取消后长期 SEARCHING_FRONTIER，以及规划结果过期/版本拒绝。Prefetch 历史有不改善和失败记录，默认继续 OFF。真实热检测标定、多目标滤波、搜索完整性、返航和跨 NBV 连续路径交接尚未完成；低 b 或几何/热观察覆盖不能证明无人。
-
-本地证据保存在 `log/hybrid_stage3/`；清理和历史实验分别在 `log/mainline_cleanup/`、`log/search_belief_stage1/`、`log/detection_stage2/`、`log/nbv_prefetch_v2/`、`log/continuous_exploration_diagnosis/`，不随源码提交。VLM 已退出生产链路，本机凭据不加载、不提交。第三方来源与许可证见 [THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)。
