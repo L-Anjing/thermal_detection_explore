@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One group per externally reset simulator run; never starts/modifies Isaac.
 
-A–F share start.sh and its unchanged navigation. Simulator layout/seed/reset and
+A–F share start_isaacsim.sh and its unchanged navigation. Simulator layout/seed/reset and
 independent contact/truth evaluator belong to the server operator, not planner.
 """
 import argparse
@@ -42,7 +42,7 @@ def main():
     env.pop('MOCK_SEARCH_SENSOR_CONFIG',None)
     if profile:env['HYBRID_PROFILE']=profile
     else:env.pop('HYBRID_PROFILE',None)
-    command=['bash',str(ROOT/'start.sh'),'--simulator','external','--headless','--robot-config',str(a.robot_config.resolve())]
+    command=['bash',str(ROOT/'start_isaacsim.sh'),'--headless','--robot-config',str(a.robot_config.resolve())]
     revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
     result=dict(group=a.group,profile=profile or '2d_baseline',git_commit=revision,dirty=bool(subprocess.check_output(['git','status','--porcelain'],cwd=ROOT,text=True).strip()),layout=a.layout,requested_seconds=a.seconds,server_validation='NOT RUN',command=command)
     if a.plan_only:print(json.dumps(result,indent=2));return

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Single maintained platform: native Fortress DiffDrive + monocular thermal + LiDAR.
+# Shared ROS environment for owned Gazebo or subscribe-only external Isaac Sim.
 set -eo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 export ROBOT_TYPE="${ROBOT_TYPE:-scout_mini}"

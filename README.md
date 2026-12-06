@@ -1,6 +1,6 @@
 # ThermalNav
 
-面向 Detection-Aware Autonomous Exploration 的 SCOUT MINI 科研工程。一个公共入口 `start.sh`，共用地图、候选生成、二维导航与安全执行；Gazebo 用于本地回归，Isaac Sim 由独立服务器工程提供 ROS2 传感器接口。
+面向 Detection-Aware Autonomous Exploration 的 SCOUT MINI 科研工程。提供 `start_gazebo.sh` 和 `start_isaacsim.sh` 两个启动入口，共用 `start.sh` 配置解析、同一套地图、候选生成、二维导航与安全执行。Gazebo 用于本地回归，Isaac Sim 由独立服务器工程提供 ROS2 传感器接口。
 
 
 ## 1. 技术主线 Pipeline
@@ -65,7 +65,7 @@ source install/local_setup.bash
 
 增量修改主机节点后只需再次运行 `scripts/build_gazebo.sh`。该脚本构建 4 个包：`thermalnav_demo`、`thermalnav_active`、`thermalnav_gazebo`、`scout_description`。
 
-保留 `teaching_building` 与 `small_house` 场景。Small House 资源未准备时，通过 `start.sh --prepare-small-house` 显式下载；教学楼启动不需要这一步。当前 Gazebo Odometry 来自**模型位姿，不是 LiDAR SLAM**；LiDAR 是 MID-360 视场的场景碰撞射线近似。
+保留 `teaching_building` 与 `small_house` 场景。Small House 资源未准备时，通过 `start_gazebo.sh --prepare-small-house` 显式下载；教学楼启动不需要这一步。当前 Gazebo Odometry 来自**模型位姿，不是 LiDAR SLAM**；LiDAR 是 MID-360 视场的场景碰撞射线近似。
 
 ### Isaac Sim 仿真：服务器算法侧构建
 
@@ -79,28 +79,34 @@ colcon build --base-paths . ros2_pkgs/thermalnav_active \
 source install/local_setup.bash
 ```
 
-先由仿真端启动 Isaac Sim Headless，再启动本仓库的 external 模式。算法与仿真需使用一致的 ROS_DOMAIN_ID，并能通过 DDS 通信。该服务器端到端流程尚未验收，状态为 **NOT RUN**。
+先由仿真端启动 Isaac Sim Headless，再运行本仓库的 `start_isaacsim.sh`（内部使用 external 模式）。算法与仿真需使用一致的 ROS_DOMAIN_ID，并能通过 DDS 通信。该服务器端到端流程尚未验收，状态为 **NOT RUN**。
 
 ## 3. 运行测试：四个常用命令
 
 以下命令均在工程根目录执行；测试使用已 source ROS2 和 `install/local_setup.bash` 的终端。每轮实验使用新的输出目录，避免混入已有数据。
 
-### ① Gazebo GUI：普通探索
+### ① Gazebo：拉起仿真，消息就绪后启动算法
 
 ```bash
-bash start.sh --gui --scene teaching_building
+bash start_gazebo.sh --gui --scene teaching_building
 ```
+
+启动顺序：检查/复用 Gazebo 镜像与场景 → 拉起 Gazebo 和 ROS 桥接 → 实际收到传感器消息且时钟/TF 就绪 → 启动 ROSE2、地图、规划、执行节点及可选 RViz。退出时停止本轮拥有的 Gazebo 与算法进程。
 
 普通默认仍为二维正式探索：异步 C++ NBV、ROSE2、`racer_route_v1`、`v1_b`、平滑/RPP；Search Belief、Mock、Detection Shadow、Hybrid、Prefetch 均默认 OFF。未指定场景时默认 `small_house`，Gazebo 默认仿真倍率 0.6。需要概率搜索或三维显示时，在同一命令前设置下文研究开关，不另设启动入口。
 
-### ② Isaac Sim：接入已运行的外部仿真
+### ② Isaac Sim：只订阅外部仿真，消息就绪后启动算法
 
 ```bash
 HYBRID_WORLD_ENABLED=true HYBRID_PROFILE=utility \
-  bash start.sh --simulator external --headless
+  bash start_isaacsim.sh --headless
 ```
 
-该命令启用三维建图、热融合、结构化信念和影子排序，并自动启用二维 Detection Shadow 对照；正式目标仍由 `v1_b` 选择。external 模式不启动/停止仿真器，不使用 Gazebo Kelvin 检测器；需要 GUI 时将 `--headless` 换为 `--gui`。场景和机器人初始状态由外部仿真端设置。
+启动顺序：连接 ROS2、创建传感器订阅 → 等待实际消息及推进中的时钟/TF → 启动 ROSE2、地图、规划、执行节点。脚本不会拉起 Isaac Sim、Gazebo 或仿真桥接，不会停止外部仿真；场景、倍率和机器人初始状态由仿真端管理。消息就绪后会启动作为算法服务的 ROSE2 容器。
+
+两个入口都等待 YAML 配置中的 Odometry、LiDAR PointCloud2、Thermal Image、CameraInfo、IMU，以及推进中的 `/clock` 和 `odom` 到 base / LiDAR / optical frame 的 TF 连通。只有话题名称或订阅数量不算就绪，必须由订阅回调实际收到消息。终端显示已收到/缺失的话题、时钟状态及缺失 TF；默认等待 100 秒，超时退出且不启动后续算法。进入算法后继续按消息采集时刻检查 TF 和图像有效性。
+
+示例中的研究开关启用三维建图、热融合、结构化信念和影子排序，同时启用二维 Detection Shadow 对照；不带这些开关时沿用普通默认配置。正式目标仍由 `v1_b` 选择。external 模式不使用 Gazebo Kelvin 检测器；需要 GUI 时将 `--headless` 换为 `--gui`。
 
 ### ③ 本地算法回归：Python / C++ / 搜索与安全接口
 
@@ -145,7 +151,7 @@ python3 ros2_pkgs/thermalnav_active/tests/validate_hybrid_external.py \
 | `NBV_PREFETCH_ENABLED=true` | 开启 Prefetch V2；默认 false，OFF 保留为串行对照 |
 | `THERMALNAV_RUN_DIR` / `SIM_REAL_TIME_FACTOR` / `NBV_CPP_THREADS` | 运行目录、Gazebo 倍率、原 NBV 线程数 |
 
-公共参数保留 `--gui/--headless`、`--simulator gazebo|external`、`--scene`、`--stage`、`--robot-config`、`--console`、`--dry-run`。`--dry-run` 解析配置，不启动 ROS/Docker。Ctrl+C 停止本轮算法及其拥有的子进程；不以低信念或固定 IDLE 时间宣布搜索完成。
+两个入口共用 `--gui/--headless`、`--stage`、`--robot-config`、`--console`、`--dry-run` 等参数，各自固定仿真模式；Gazebo 的 `--scene` 用于选择本机场景，Isaac 的场景由外部仿真端管理。旧 `start.sh` 保留兼容，默认 Gazebo，也支持 `--simulator external`。`--dry-run` 解析配置，不启动 ROS/Docker。Ctrl+C 停止本轮算法及其拥有的子进程；Isaac 入口不操作外部仿真进程。不以低信念或固定 IDLE 时间宣布搜索完成。
 
 | 配置职责 | 唯一维护位置 |
 | --- | --- |

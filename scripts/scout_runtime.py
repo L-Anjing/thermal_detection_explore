@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Default branch of start.sh; one owned Fortress session, no real robot interfaces."""
+"""Shared algorithms: owned Gazebo or subscribe-only external Isaac Sim."""
 import os,sys,json,subprocess,signal,time,fcntl,math,uuid
 from pathlib import Path
 import yaml
@@ -19,7 +19,7 @@ class StartupReadiness:
         self.stamp=value
     def clock_ready(self):return self.progress_wall is not None and self.clock()-self.progress_wall<=2.
     def ready(self):return self.topics<=self.seen and self.clock_ready()
-    def diagnostic(self):return sorted(self.seen)+(['/clock (advancing)'] if self.clock_ready() else ['/clock (missing or stalled)'])
+    def diagnostic(self):return dict(received=sorted(self.seen),missing=sorted(self.topics-self.seen),clock='advancing' if self.clock_ready() else 'missing or stalled')
 
 
 def wait_rose2_ready(process, folder, token, timeout, stopping, progress):
@@ -37,16 +37,60 @@ def wait_rose2_ready(process, folder, token, timeout, stopping, progress):
     return False
 
 
+def wait_sensor_ready(config, external, stopping, progress, processes, timeout=100.):
+    """Gate algorithm startup on received ROS messages, advancing clock and TF.
+
+    Only subscriptions are created here. External simulation is never owned.
+    """
+    import rclpy
+    from rclpy.qos import qos_profile_sensor_data
+    from rclpy.time import Time
+    from nav_msgs.msg import Odometry
+    from sensor_msgs.msg import Image,PointCloud2,CameraInfo,Imu
+    from rosgraph_msgs.msg import Clock
+    from tf2_ros import Buffer,TransformListener
+    rclpy.init();node=rclpy.create_node('scout_readiness');subs=[]
+    try:
+        r=config['robot'];t=config['thermal_camera'];l=config['lidar']
+        required=[(Odometry,r['odom_topic']),(Image,t['image_topic']),(PointCloud2,l['topic']),
+                  (CameraInfo,t['camera_info_topic']),(Imu,config['imu']['topic'])]
+        readiness=StartupReadiness(topic for _,topic in required)
+        def clock_cb(message):readiness.observe_clock(message.clock.sec+message.clock.nanosec*1e-9)
+        subs.append(node.create_subscription(Clock,'/clock',clock_cb,qos_profile_sensor_data))
+        for typ,topic in required:
+            subs.append(node.create_subscription(typ,topic,lambda m,t=topic:readiness.sensor(t),qos_profile_sensor_data))
+        tf_buffer=Buffer();tf_listener=TransformListener(tf_buffer,node)
+        frames=tuple(dict.fromkeys((r['base_frame'],l['frame_id'],t.get('optical_frame_id',t['frame_id']))))
+        def diagnostic():
+            return dict(readiness.diagnostic(),missing_tf=[f"{r.get('odom_frame','odom')} <- {frame}" for frame in frames
+                if not tf_buffer.can_transform(r.get('odom_frame','odom'),frame,Time())])
+        deadline=time.monotonic()+timeout
+        while not stopping():
+            state=diagnostic()
+            if readiness.ready() and not state['missing_tf']:
+                progress('READY: 已实际收到 '+', '.join(sorted(readiness.seen))+'；/clock 推进，TF 连通')
+                return True
+            if any(p.poll() is not None for p in processes):raise RuntimeError('Owned simulator process exited before sensor readiness; see gazebo.log')
+            if time.monotonic()>=deadline:
+                hint='检查外部仿真是否播放、ROS_DOMAIN_ID / DDS、话题配置和 TF' if external else '检查 gazebo.log、传感器与 /world/<name>/clock -> /clock 桥接'
+                raise RuntimeError(f'Sensor readiness timed out after {timeout:g}s: {state}; {hint}; algorithms were not started')
+            progress('等待实际传感器消息：'+str(state))
+            rclpy.spin_once(node,timeout_sec=.1)
+        return False
+    finally:
+        node.destroy_node();rclpy.shutdown()
+
+
 def main():
     events=ConsoleEvents();display=ExplorationConsole(events,float(os.environ.get('THERMALNAV_CONSOLE_INTERVAL','10')))
-    events.emit('BOOT','正在检查配置和复用 Docker 镜像；启动阶段报告传感器就绪状态')
+    external=os.environ.get('THERMALNAV_SIMULATOR','gazebo')=='external'
+    events.emit('BOOT','Isaac Sim：仅订阅已有仿真消息；不启动或停止仿真器' if external else 'Gazebo：拉起仿真，收到传感器消息后启动算法')
     lock=open(os.environ.get('THERMALNAV_LOCK_FILE','/tmp/thermalnav_start_%s.lock'%os.getuid()),'w')
     try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-    except BlockingIOError:raise SystemExit('Another ThermalNav session owns the simulation; stop its terminal first.')
+    except BlockingIOError:raise SystemExit('Another ThermalNav algorithm session is running; stop its terminal first.')
     config=Path(os.environ.get('ROBOT_CONFIG_FILE',ROOT/'config/robot_scout_mini.yaml')).resolve()
     with config.open() as f:c=yaml.safe_load(f)
     if c['robot']['type']!='scout_mini':raise SystemExit('Only SCOUT MINI is maintained')
-    external=os.environ.get('THERMALNAV_SIMULATOR','gazebo')=='external'
     if external and c['robot'].get('odom_frame','odom')!='odom':raise SystemExit('External navigation currently requires the existing odom world frame contract')
     if external and os.environ.get('MOCK_SEARCH_SENSOR_CONFIG'):raise SystemExit('External simulator mode prohibits simulator-ground-truth mock sensor configuration')
     stage=os.environ.get('ACTIVE_STAGE','exploration');headless=os.environ.get('HEADLESS','false')
@@ -71,7 +115,8 @@ def main():
             args+=[image,'sleep','infinity'];run(args,stdout=subprocess.DEVNULL)
         else:run(['docker','start',container],stdout=subprocess.DEVNULL)
     scene=os.environ.get('THERMALNAV_SCENE','small_house');world=os.environ.get('ACTIVE_WORLD')
-    events.emit('CONFIG',f"场景={scene} 机器人={c['robot']['type']} 阶段={stage} NBV={os.environ.get('NBV_MODE','geometry_only')} 分割={os.environ.get('REGION_SEGMENTATION_BACKEND','baseline')} 仿真倍率={os.environ.get('SIM_REAL_TIME_FACTOR','1.0')}")
+    simulation_context='Isaac Sim / external，场景与倍率由外部仿真器管理' if external else f"Gazebo 场景={scene} 仿真倍率={os.environ.get('SIM_REAL_TIME_FACTOR','1.0')}"
+    events.emit('CONFIG',f"{simulation_context} 机器人={c['robot']['type']} 阶段={stage} NBV={os.environ.get('NBV_MODE','geometry_only')} 分割={os.environ.get('REGION_SEGMENTATION_BACKEND','baseline')}")
     if not world and not external:
         if scene=='small_house':world=subprocess.check_output([sys.executable,str(ROOT/'scripts/prepare_small_house.py')],text=True).strip()
         else:world=str(ROOT/'ros2_pkgs/thermalnav_active/worlds/teaching_building_people.world')
@@ -79,7 +124,7 @@ def main():
     folder=Path(os.environ.get('THERMALNAV_RUN_DIR',ROOT/'log/scout_latest'));folder.mkdir(parents=True,exist_ok=True)
     events.emit('LOG',f'本轮日志：{folder}；终端每 {display.interval:g} 秒输出进度，动作/分割/检测/异常变化即时输出')
     env=os.environ.copy();env.setdefault('ROS_DOMAIN_ID','0');env.setdefault('IGN_PARTITION','thermalnav_scout_'+env['ROS_DOMAIN_ID']);env['GZ_PARTITION']=env['IGN_PARTITION']
-    (folder/'session.json').write_text(json.dumps(dict(pid=os.getpid(),domain=env['ROS_DOMAIN_ID'],partition=env['IGN_PARTITION'],container=container)))
+    (folder/'session.json').write_text(json.dumps(dict(pid=os.getpid(),domain=env['ROS_DOMAIN_ID'],partition=None if external else env['IGN_PARTITION'],container=None if external else container,simulator='isaacsim' if external else 'gazebo')))
     simenv=[]
     for name in ('ROS_DOMAIN_ID','IGN_PARTITION','GZ_PARTITION','RMW_IMPLEMENTATION','FASTRTPS_DEFAULT_PROFILES_FILE','FASTDDS_DEFAULT_PROFILES_FILE','DISPLAY','XAUTHORITY'):
         if name in env:simenv+=['-e',name+'='+env[name]]
@@ -98,33 +143,10 @@ def main():
     try:
         if not external:launch('gazebo',['docker','exec',*simenv,container,'setsid','--wait','bash','-c','echo $$ > "$1"; shift; source /opt/ros/humble/setup.bash; source /workspace/thermalnav/install/setup.bash; exec "$@"','owned',token,'ros2','launch',str(ROOT/'ros2_pkgs/thermalnav_gazebo/launch/scout.launch.py'),'robot_config:='+str(config),'world:='+world,'thermal_config:='+str(ROOT/'ros2_pkgs/thermalnav_active/config/thermal.yaml'),'headless:='+headless,'spawn:='+spawn,'diagnostics:='+os.environ.get('SCOUT_DIAGNOSTICS','false'),'real_time_factor:='+os.environ.get('SIM_REAL_TIME_FACTOR','1.0')])
         import rclpy
-        from rclpy.qos import qos_profile_sensor_data
-        from nav_msgs.msg import Odometry
-        from sensor_msgs.msg import Image,PointCloud2,CameraInfo,Imu
-        from rosgraph_msgs.msg import Clock
-        rclpy.init();node=rclpy.create_node('scout_readiness');subs=[]
-        required=[(Odometry,c['robot']['odom_topic']),(Image,c['thermal_camera']['image_topic']),(PointCloud2,c['lidar']['topic'])]
-        if external:required += [(CameraInfo,c['thermal_camera']['camera_info_topic']),(Imu,c['imu']['topic'])]
-        readiness=StartupReadiness(topic for _,topic in required)
-        def clock_cb(message):readiness.observe_clock(message.clock.sec+message.clock.nanosec*1e-9)
-        subs.append(node.create_subscription(Clock,'/clock',clock_cb,qos_profile_sensor_data))
-        for typ,topic in required:
-            subs.append(node.create_subscription(typ,topic,lambda m,t=topic:readiness.sensor(t),qos_profile_sensor_data))
-        if external:
-            from tf2_ros import Buffer,TransformListener
-            from rclpy.time import Time
-            tf_buffer=Buffer();tf_listener=TransformListener(tf_buffer,node)
-        def tf_ready():
-            return not external or all(tf_buffer.can_transform(c['robot'].get('odom_frame','odom'),frame,Time()) for frame in (c['robot']['base_frame'],c['lidar']['frame_id'],c['thermal_camera'].get('optical_frame_id',c['thermal_camera']['frame_id'])))
-        deadline=time.monotonic()+100
-        while not (readiness.ready() and tf_ready()) and not stopping and time.monotonic()<deadline:
-            rclpy.spin_once(node,timeout_sec=.1)
-            events.emit('SENSORS',f"等待传感器：{readiness.diagnostic()}，需要 odom / LiDAR / Thermal / 推进中的仿真时钟 /clock",key='sensor_wait',interval=5.)
-            if any(p.poll() is not None for p in procs):raise RuntimeError('Gazebo exited; see '+str(folder/'gazebo.log'))
-        ready=readiness.ready() and tf_ready();node.destroy_node();rclpy.shutdown()
-        if stopping:return
-        if not ready:raise RuntimeError('Sensor/clock readiness timed out: '+str(readiness.diagnostic())+'; verify /world/<name>/clock -> /clock bridge')
-        print('READY: '+c['robot']['type']+' / native monocular thermal / '+c['lidar'].get('model','GPU LiDAR')+'; odometry='+('external_ros2' if external else c['robot'].get('odometry_source','gazebo_wheel_encoder'))+' (not SLAM)',flush=True)
+        if not wait_sensor_ready(c,external,lambda:stopping,
+            lambda message:events.emit('SENSORS',message,key='sensor_wait',interval=5. if not message.startswith('READY:') else 0.),procs):return
+        print('READY: '+c['robot']['type']+'; simulator='+('isaacsim (external)' if external else 'gazebo')+
+              '; odometry='+('external_ros2' if external else c['robot'].get('odometry_source','gazebo_wheel_encoder')+' (not SLAM)'),flush=True)
         if stage!='sensors' and not stopping:
             lib=ROOT/'install/thermalnav_active/lib/thermalnav_active';thermal=ROOT/'ros2_pkgs/thermalnav_active/config/thermal.yaml';target=os.environ.get('TARGET_CONFIG_FILE',str(ROOT/'ros2_pkgs/thermalnav_active/config/target_aware.yaml'))
             common=['--ros-args','-p','use_sim_time:=true'];r=c['robot'];t=c['thermal_camera'];l=c['lidar'];imu=c['imu']

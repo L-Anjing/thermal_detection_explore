@@ -18,7 +18,10 @@ while [[ $# -gt 0 ]]; do
             shift 2 ;;
         -h|--help)
             cat <<'HELP'
-Usage: bash start.sh [--dry-run] [options]
+Usage: bash start_gazebo.sh [options] | bash start_isaacsim.sh [options]
+Gazebo: launch the simulator, then wait for ROS inputs before starting algorithms.
+Isaac Sim: only subscribe to an already-running simulator, then start algorithms.
+Compatibility: bash start.sh [--simulator gazebo|external] [options]
 Default: SCOUT MINI, small_house, ROSE2, RACER region route, asynchronous C++ NBV,
          v1_b thermal utility, smooth tracking, GUI, VLM disabled, sim rate 0.6.
 Options: --gui|--headless; --scene small_house|teaching_building;
@@ -144,10 +147,13 @@ PY
 )"
 export TARGET_CONFIG_FILE
 echo "ThermalNav: Detection-Aware research mainline"
+echo "Simulator: ${THERMALNAV_SIMULATOR:-gazebo} (gazebo=owned simulation; external=subscribe only)"
 echo "Config: $TARGET_CONFIG_FILE"
 utility_mode="$(/usr/bin/python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1])).get("thermal_centric_mode","baseline"))' "$TARGET_CONFIG_FILE")"
 compute_mode="$(/usr/bin/python3 -c 'import sys,yaml; c=yaml.safe_load(open(sys.argv[1])); print("nbv="+c["nbv_backend"],"async="+str(c["nbv_async"]).lower(),"route="+c["region_route_mode"])' "$TARGET_CONFIG_FILE")"
-echo "Mainline: $compute_mode utility=$utility_mode scene=$THERMALNAV_SCENE robot=$ROBOT_TYPE region=$REGION_SEGMENTATION_BACKEND smooth=$smooth_navigation sim_rate=$SIM_REAL_TIME_FACTOR"
+display_scene="$THERMALNAV_SCENE"; display_rate="$SIM_REAL_TIME_FACTOR"
+if [[ "${THERMALNAV_SIMULATOR:-gazebo}" == external ]]; then display_scene=external; display_rate=external; fi
+echo "Mainline: $compute_mode utility=$utility_mode scene=$display_scene robot=$ROBOT_TYPE region=$REGION_SEGMENTATION_BACKEND smooth=$smooth_navigation sim_rate=$display_rate"
 /usr/bin/python3 - "$TARGET_CONFIG_FILE" <<'PYCFG'
 import sys,yaml
 c=yaml.safe_load(open(sys.argv[1]));s=c.get('search_belief',{})
