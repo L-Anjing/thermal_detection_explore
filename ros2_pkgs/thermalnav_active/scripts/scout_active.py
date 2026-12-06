@@ -10,7 +10,7 @@ from rclpy.time import Time
 from sensor_msgs_py.point_cloud2 import create_cloud_xyz32
 from std_msgs.msg import Header
 from nav_msgs.msg import OccupancyGrid,Path as NavigationPath
-from rclpy.qos import QoSProfile,DurabilityPolicy,qos_profile_sensor_data
+from rclpy.qos import QoSProfile,DurabilityPolicy
 from active_node import ActiveNode,cloud_points,rotation,stamp
 class ScoutActiveNode(ActiveNode):
     def __init__(self):
@@ -28,16 +28,8 @@ class ScoutActiveNode(ActiveNode):
             self.planner.cfg['room_footprint_radius_m']=model.inscribed
             self.planner.cfg['goal_margin_m']=0.
 
-        from initial_scan import InitialScan
         from clearance_recovery import ClearanceRecovery
         self.clearance_recovery=ClearanceRecovery();self.clearance_logged=None
-        from navigation_control import ForwardTracker
-        self.initial_scan=InitialScan(self.planner.cfg.get('initial_scan',{}),self.max_yaw_rate)
-        self.initial_tracker=ForwardTracker(0.,self.initial_scan.rate)
-        import os
-        if os.environ.get('THERMALNAV_SIMULATOR','gazebo')=='gazebo':
-            from ros_gz_interfaces.msg import Contacts
-            self.create_subscription(Contacts,'/sim/chassis_contacts',self.on_initial_contacts,qos_profile_sensor_data)
         from near_field import platform_near_field_config
         self.grid.near_field_cfg=platform_near_field_config(platform,self.planner.cfg.get('forward_near_fill_enabled',False),self.thermal_cfg,self.planner.cfg.get('observation_range',7.))
         self.create_timer(.05,lambda:self.timed('raw',self.retry_raw));self.raw=[]
@@ -53,9 +45,6 @@ class ScoutActiveNode(ActiveNode):
         from control_gc import IdleCollections
         self.control_gc=IdleCollections() if self.command_lease else None
     def velocity(self,v=0.,w=0.):
-        scan=getattr(self,'initial_scan',None)
-        if v==0. and w==0. and scan is not None and scan.pending and hasattr(self,'initial_tracker'):
-            self.initial_tracker.stop();self.initial_resume=True
         model=getattr(getattr(self,'grid',None),'footprint',None)
         if model is not None and self.odom is not None and (v!=0. or w!=0.):
             twist=self.odom.twist.twist
@@ -67,92 +56,10 @@ class ScoutActiveNode(ActiveNode):
                     v=w=0.;self.diagnostic='BLOCKED: rectangular footprint measured lateral drift/braking clearance'
         return super().velocity(v,w)
 
-    def scan_targets(self):
-        return [t['target_id'] for t in self.planner.target_inputs()[1]] if hasattr(self.planner,'target_inputs') else []
-
-    def write_initial_scan(self):
-        if self.nbv_action_log:
-            path=Path(self.nbv_action_log).with_suffix('.initial_scan.json')
-            path.write_text(json.dumps(self.initial_scan.snapshot(self.execution_now()),indent=2))
-
-    def on_initial_contacts(self,message):
-        if message.contacts and self.initial_scan.pending:
-            self.initial_scan.fail(self.execution_now(),'chassis collision during initial scan');self.enabled=False;self.velocity();self.write_initial_scan()
-
-    def tick_initial_scan(self,ros_now,now,pose,safe):
-        scan=self.initial_scan;here=self.grid.cell(pose)
-        if not self.grid.inside(here) or not safe[here[1],here[0]]:
-            self.velocity();self.diagnostic='INITIAL_SCAN_WAITING: measured current footprint clearance required';return
-        if not self.views or not self.infos or self.last_pair<=0 or self.grid.last_scan<=0:
-            self.velocity();self.diagnostic='INITIAL_SCAN_WAITING: valid TF/LiDAR/Thermal CameraInfo/image required';return
-        turn_safe=self.grid.safe(self.rotation_radius)
-        if scan.state=='WAITING':
-            if not self.observation_barrier.ready(ros_now,self.grid.last_scan,now):self.velocity();return
-            from initial_scan import start_geometry
-            evidence=start_geometry(self.grid,pose,self.rotation_radius,self.robot['length'])
-            if evidence['decision'].startswith('SKIPPED_'):
-                self.velocity();scan.skip(now,evidence,pose,self.grid.visual_new*self.grid.res**2,self.scan_targets());self.tracker.phase='IDLE';self.diagnostic=scan.state+': '+scan.reason;self.write_initial_scan();return
-            if evidence['decision']!='SCAN':self.velocity();self.diagnostic='INITIAL_SCAN_WAITING: '+evidence['reason'];return
-            scan.start_geometry=evidence
-            scan.begin(now,time.monotonic(),stamp(self.odom),pose,self.grid.visual_new*self.grid.res**2,self.scan_targets())
-            self.initial_tracker.begin(pose[2],False);self.write_initial_scan()
-        if not turn_safe[here[1],here[0]]:
-            self.velocity();scan.fail(now,'rotation swept footprint no longer safe');self.diagnostic=scan.state+': '+scan.reason;return
-        if scan.stop_rotation(now):
-            self.velocity();self.observation_barrier.arm(ros_now,now,require_new=True)
-        self.tracker.phase='INITIAL_SCAN_'+scan.state
-        twist=self.odom.twist.twist;speed=math.hypot(twist.linear.x,twist.linear.y);omega=twist.angular.z
-        if scan.state=='ROTATING':
-            if getattr(self,'initial_resume',False):
-                self.initial_tracker.w=max(-scan.rate,min(scan.rate,omega));self.initial_resume=False
-            remaining=max(0.,abs(scan.angle)-scan.progress)
-            # Existing 0.8 rad/s² slew plus a braking-speed envelope; keep
-            # a small nonzero terminal cap until measured full-turn progress.
-            self.initial_tracker.max_yaw_rate=min(scan.rate,math.sqrt(2*.8*max(remaining,.04)))
-            self.initial_tracker.observe_yaw=pose[2]+math.copysign(3*math.pi/4,scan.angle)
-            self.initial_tracker.phase='FINAL_ALIGN'
-            # Before starting, retain the existing full-speed stop check. Once
-            # rotating with zero linear command, base-point lateral velocity is
-            # not residual forward travel. Use measured longitudinal feedback,
-            # while keeping a physical rotational-speed envelope and clearance.
-            if speed>abs(omega)*self.rotation_radius+.07:
-                self.velocity();scan.fail(now,'unexpected translation outside rotational velocity envelope');return
-            gate_speed=speed if scan.progress<.04 else abs(scan.forward_speed)
-            _,w=self.initial_tracker.step(pose,None,True,gate_speed,getattr(self,'control_step_dt',.1));self.velocity(0.,w)
-        elif scan.state=='SETTLING':
-            self.velocity();latest=self.observation_barrier.diagnostic().get('latest') or {}
-            ready=self.observation_barrier.ready(ros_now,self.grid.last_scan,now)
-            if scan.complete(now,pose,speed,omega,latest.get('pair',-1.),ready):
-                self.tracker.phase='IDLE';self.diagnostic='INITIAL_SCAN_DONE: plan from actual final yaw';self.write_initial_scan()
-        self.diagnostic='INITIAL_SCAN_'+scan.state+': '+scan.reason
-
-    def log_decision(self,ros_now,pose):
-        super().log_decision(ros_now,pose)
-        if self.initial_scan.enabled and self.initial_scan.first_nbv is None and self.current is not None:
-            self.initial_scan.first_nbv=dict(stamp=ros_now,pose=list(pose),cell=list(self.current.cell),yaw=self.current.yaw,action=self.current.action,coverage_m2=self.grid.visual_new*self.grid.res**2,targets=self.scan_targets())
-            self.write_initial_scan()
-
-    def start(self,req,res):
-        was_running=self.enabled and self.autonomous;result=super().start(req,res)
-        if result.success and (not was_running or not self.initial_scan.once):
-            from initial_scan import InitialScan
-            self.initial_scan=InitialScan(self.planner.cfg.get('initial_scan',{}),self.max_yaw_rate)
-        return result
-
-    def on_goal(self,message):
-        if self.initial_scan.pending:
-            self.initial_scan.enabled=False;self.initial_scan.state='DISABLED';self.initial_scan.reason='manual goal override';self.velocity();self.write_initial_scan()
-        return super().on_goal(message)
-
-    def stop(self,req,res):
-        if self.initial_scan.pending:self.initial_scan.fail(self.execution_now(),'user stop');self.write_initial_scan()
-        return super().stop(req,res)
-
     def tick_clearance_recovery(self):
         recovery=getattr(self,'clearance_recovery',None)
         model=getattr(getattr(self,'grid',None),'footprint',None)
         if recovery is None or model is None or self.current is not None or not self.autonomous or not self.enabled or not self.healthy or self.odom is None:return False
-        if getattr(self,'initial_scan',None) is not None and self.initial_scan.pending:return False
         wall=time.monotonic();ros_now=self.get_clock().now().nanoseconds*1e-9
         # Keep the same data/owner/attitude gates as normal motion. Let the
         # parent publish its usual zero command when any sensor is stale.
@@ -186,20 +93,14 @@ class ScoutActiveNode(ActiveNode):
 
     def tick(self):
         if self.odom is not None and getattr(getattr(self,'grid',None),'footprint',None) is not None:self.grid.navigation_pose=self.pose()
-        scan=getattr(self,'initial_scan',None)
         collector=getattr(self,'control_gc',None)
         if collector is not None:
             idle=(self.current is None and self.odom is not None and self.tracker.phase=='IDLE'
-                  and not (scan is not None and scan.pending)
                   and getattr(self.clearance_recovery,'state','IDLE')=='IDLE')
             if idle:
                 twist=self.odom.twist.twist
                 idle=math.hypot(twist.linear.x,twist.linear.y)<.03 and abs(twist.angular.z)<.04
             collector.maintain(idle,self.velocity)
-        if scan is not None and scan.pending and scan.state!='WAITING' and not self.enabled:scan.fail(self.execution_now(),self.last_fault or 'navigation disabled')
-        if scan is not None and self.autonomous and self.enabled:scan.monitor(self.execution_now(),time.monotonic())
-        if scan is not None and scan.failed and not scan.terminal_written:
-            self.enabled=False;self.velocity();self.diagnostic=scan.state+': '+scan.reason;self.write_initial_scan();scan.terminal_written=True
         # Preserve only fresh measured stability across image/scan waits. The
         # parent still executes its unchanged zero-command safety gate first.
         keep=(self.planner.cfg.get('efficiency_fix_enabled',False) and self.current is not None
@@ -271,12 +172,6 @@ class ScoutActiveNode(ActiveNode):
             self.record_age('odom_input',stamp(message))
             if not self.accept_scout_odometry(message):return
         else:super().on_odom(message)
-        scan=getattr(self,'initial_scan',None)
-        if scan is not None and self.odom is message and self.initial_scan.pending:
-            if not self.enabled and scan.state!='WAITING':scan.fail(self.execution_now(),self.last_fault or 'navigation disabled')
-            elif abs(self.get_clock().now().nanoseconds*1e-9-stamp(message))<=1.:
-                twist=message.twist.twist
-                scan.observe(stamp(message),self.pose(),math.hypot(twist.linear.x,twist.linear.y),twist.angular.z,self.execution_now(),self.grid.visual_new*self.grid.res**2,self.scan_targets())
         if (getattr(self.planner,'cfg',{}).get('efficiency_fix_enabled',False)
             and self.current is not None and self.tracker.phase=='LOOK' and self.odom is message
             and abs(self.get_clock().now().nanoseconds*1e-9-stamp(message))<=1.):
@@ -384,8 +279,6 @@ def main():
         if executor is not None:executor.shutdown()
         try:
             n.log_pending_action()
-            if n.initial_scan.pending:n.initial_scan.fail(n.execution_now(),'run ended before initial scan evidence completed')
-            n.write_initial_scan()
             if rclpy.ok():n.velocity()
         except Exception:
             if rclpy.ok():raise

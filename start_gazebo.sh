@@ -3,4 +3,4 @@
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 export THERMALNAV_SIMULATOR=gazebo
-exec bash "$ROOT/start.sh" "$@" --simulator gazebo
+exec bash "$ROOT/scripts/start_common.sh" "$@" --simulator gazebo

@@ -64,11 +64,6 @@ class ExplorationConsole:
         if footprint and footprint!=getattr(self,'footprint_config',None):
             self.footprint_config=footprint
             self.events.emit('FOOTPRINT',f"矩形含轮胎={number(footprint.get('length_m'),'m',3)}×{number(footprint.get('width_m'),'m',3)} 外扩={number(footprint.get('inflation_m'),'m',2)}；检查完整机身、旋转扫掠及制动",sim=sim)
-        scan=s.get('initial_scan',{})
-        token=(scan.get('state'),int(scan.get('cumulative_deg',0.)//90))
-        if scan.get('enabled') and token!=getattr(self,'initial_scan_token',None):
-            self.initial_scan_token=token
-            self.events.emit('INITIAL_SCAN',f"{scan.get('state')} 累计={number(scan.get('cumulative_deg'),'deg',1)} 用时={number(scan.get('elapsed_s'),'s',1)} 新增={number(scan.get('coverage_gain_m2'),'m²')} 漂移={number(scan.get('max_drift_m'),'m',3)} 次数={scan.get('starts')} 原因={scan.get('reason')}",sim=sim)
         outcome=s.get('action_outcome',{})
         if 'success' in outcome and outcome.get('id') is not None and outcome.get('id')!=self.outcome_id:
             self.outcome_id=outcome['id'];kind='完成' if outcome.get('success') else '取消/失败'

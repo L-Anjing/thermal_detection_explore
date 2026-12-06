@@ -77,13 +77,6 @@ motion_angular_acceleration_rad_s2: 0.8
 # Shared camera-calibrated near-field visibility model.
 forward_near_fill_enabled: true
 
-initial_scan:
-  enabled: true
-  rotation_angle_deg: 360.0
-  angular_velocity: 1.5
-  timeout_s: 30.0
-  run_once_per_mission: true
-
 # Actual body + outer tyre rectangle; inflation configured in robot YAML.
 rectangular_footprint_enabled: true
 

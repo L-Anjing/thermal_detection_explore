@@ -81,14 +81,14 @@ def test_external_timeout_reports_inputs_without_gazebo_bridge_advice(monkeypatc
     assert state.destroyed
 
 
-@pytest.mark.parametrize('external',[False,True])
-def test_runtime_owns_only_gazebo_and_starts_algorithms_after_messages(monkeypatch,tmp_path,external):
+@pytest.mark.parametrize('external,headless',[(False,True),(True,True),(True,False)])
+def test_runtime_owns_only_gazebo_and_starts_algorithms_after_messages(monkeypatch,tmp_path,external,headless):
     c=config();state=fake_ros(monkeypatch,c);calls=[];killed=[]
     for key in list(runtime.os.environ):
         if key.startswith(('THERMALNAV_','MOCK_','ACTIVE_','SCOUT_','TARGET_CONFIG','NBV_','HEADLESS')):monkeypatch.delenv(key,raising=False)
-    target=tmp_path/'target.yaml';target.write_text(yaml.safe_dump(dict(region_segmentation_backend='baseline',nbv_backend='cpp',nbv_async=True)))
+    target=tmp_path/'target.yaml';target.write_text(yaml.safe_dump(dict(region_segmentation_backend='baseline',nbv_backend='cpp',nbv_async=True,hybrid_world=dict(enabled=external,thermal=True))))
     monkeypatch.setenv('THERMALNAV_SIMULATOR','external' if external else 'gazebo')
-    monkeypatch.setenv('THERMALNAV_SCENE','teaching_building');monkeypatch.setenv('HEADLESS','true')
+    monkeypatch.setenv('THERMALNAV_SCENE','teaching_building');monkeypatch.setenv('HEADLESS','true' if headless else 'false')
     monkeypatch.setenv('ROBOT_CONFIG_FILE',str(ROOT/'config/robot_scout_mini.yaml'))
     monkeypatch.setenv('TARGET_CONFIG_FILE',str(target));monkeypatch.setenv('NBV_MODE','target_aware')
     monkeypatch.setenv('THERMALNAV_RUN_DIR',str(tmp_path/'run'));monkeypatch.setenv('THERMALNAV_LOCK_FILE',str(tmp_path/'lock'))
@@ -123,6 +123,13 @@ def test_runtime_owns_only_gazebo_and_starts_algorithms_after_messages(monkeypat
         assert session['simulator']=='gazebo'
     assert any('scout_active.py' in ' '.join(args) for args in calls)
     assert any('thermalnav_command_guard' in ' '.join(args) for args in calls)
+    rviz=[args for args in calls if args[0]=='rviz2']
+    assert bool(rviz)==(not headless)
+    if rviz:
+        profile=yaml.safe_load(Path(rviz[0][2]).read_text());manager=profile['Visualization Manager']
+        assert manager['Views']['Current']['Class']=='rviz_default_plugins/Orbit'
+        for topic in ('/thermalnav/hybrid/occupancy','/thermalnav/hybrid/thermal'):
+            assert next(d for d in manager['Displays'] if d.get('Topic',{}).get('Value')==topic)['Enabled']
     assert killed and all(pid>=100 for pid in killed)
 
 
@@ -135,3 +142,15 @@ def test_external_cancellation_before_inputs_starts_no_children(monkeypatch,tmp_
     def forbidden(*args,**kwargs):raise AssertionError('a child was launched before external messages/TF were ready')
     monkeypatch.setattr(runtime.subprocess,'Popen',forbidden);monkeypatch.setattr(runtime.subprocess,'run',forbidden);monkeypatch.setattr(runtime.subprocess,'check_output',forbidden)
     runtime.main();assert state.destroyed
+
+
+def test_rviz_preserves_gazebo_and_respects_explicit_3d_opt_out(tmp_path):
+    platform=config();source=runtime.ROOT/'ros2_pkgs/thermalnav_active/config/pipeline.rviz';before=source.read_bytes()
+    assert runtime.rviz_configuration(platform,{},False,tmp_path)==source
+    platform['lidar']['topic']='/test/isaac_lidar'
+    path=runtime.rviz_configuration(platform,{'hybrid_world':{'enabled':False}},True,tmp_path)
+    cfg=yaml.safe_load(path.read_text());manager=cfg['Visualization Manager']
+    assert manager['Views']['Current']['Class']=='rviz_default_plugins/TopDownOrtho'
+    assert not next(d for d in manager['Displays'] if d['Name']=='Thermal Surface / raw L16')['Enabled']
+    assert next(d for d in manager['Displays'] if d['Name']=='Raw LiDAR 3D')['Topic']['Value']=='/test/isaac_lidar'
+    assert source.read_bytes()==before

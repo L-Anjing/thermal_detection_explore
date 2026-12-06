@@ -48,7 +48,7 @@ install(CODE "file(REMOVE \"${CMAKE_INSTALL_PREFIX}/share/${PROJECT_NAME}/config
 install(FILES scripts/target_memory.py scripts/target_aware.py scripts/target_markers.py scripts/thermal_observation.py DESTINATION lib/${PROJECT_NAME})
 install(FILES scripts/region_exploration.py DESTINATION lib/${PROJECT_NAME})
 install(FILES scripts/region_markers.py DESTINATION lib/${PROJECT_NAME})
-install(FILES scripts/control_gc.py scripts/native_mapping.py scripts/control_executor.py scripts/motion_timing.py scripts/odometry_guard.py scripts/clearance_recovery.py scripts/footprint_collision.py scripts/initial_scan.py scripts/near_field.py scripts/thermal_centric.py scripts/coverage_route.py scripts/cpp_nbv.py scripts/async_nbv.py scripts/nbv_prefetch.py scripts/path_navigation.py DESTINATION lib/${PROJECT_NAME})
+install(FILES scripts/control_gc.py scripts/native_mapping.py scripts/control_executor.py scripts/motion_timing.py scripts/odometry_guard.py scripts/clearance_recovery.py scripts/footprint_collision.py scripts/near_field.py scripts/thermal_centric.py scripts/coverage_route.py scripts/cpp_nbv.py scripts/async_nbv.py scripts/nbv_prefetch.py scripts/path_navigation.py DESTINATION lib/${PROJECT_NAME})
 install(FILES scripts/bev_debug.py scripts/lidar_target.py scripts/rose2_backend.py scripts/mapping_snapshot.py scripts/stable_regions.py DESTINATION lib/${PROJECT_NAME})
 ament_package()
 
@@ -74,7 +74,7 @@ install(FILES scripts/detection_shadow.py scripts/mock_search_sensor.py DESTINAT
 
 # Purge retired provider modules from incremental installs; local credentials are untouched.
 install(CODE "
-  foreach(name event_vlm.py vlm_client.py vlm_context.py semantic_core.py spatial_visual.py nbv_prefetch_v1.py stereo_target.py)
+  foreach(name event_vlm.py vlm_client.py vlm_context.py semantic_core.py spatial_visual.py nbv_prefetch_v1.py stereo_target.py initial_scan.py)
     file(REMOVE \"${CMAKE_INSTALL_PREFIX}/lib/${PROJECT_NAME}/\${name}\")
   endforeach()
   file(REMOVE \"${CMAKE_INSTALL_PREFIX}/share/${PROJECT_NAME}/config/semantic.yaml\")

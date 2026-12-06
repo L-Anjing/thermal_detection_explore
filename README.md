@@ -1,6 +1,6 @@
 # ThermalNav
 
-面向 Detection-Aware Autonomous Exploration 的 SCOUT MINI 科研工程。提供 `start_gazebo.sh` 和 `start_isaacsim.sh` 两个启动入口，共用 `start.sh` 配置解析、同一套地图、候选生成、二维导航与安全执行。Gazebo 用于本地回归，Isaac Sim 由独立服务器工程提供 ROS2 传感器接口。
+面向 Detection-Aware Autonomous Exploration 的 SCOUT MINI 科研工程。提供 `start_gazebo.sh` 和 `start_isaacsim.sh` 两个启动入口，共用 `scripts/start_common.sh` 配置解析、同一套地图、候选生成、二维导航与安全执行。Gazebo 用于本地回归，Isaac Sim 由独立服务器工程提供 ROS2 传感器接口。
 
 
 ## 1. 技术主线 Pipeline
@@ -93,20 +93,21 @@ bash start_gazebo.sh --gui --scene teaching_building
 
 启动顺序：检查/复用 Gazebo 镜像与场景 → 拉起 Gazebo 和 ROS 桥接 → 实际收到传感器消息且时钟/TF 就绪 → 启动 ROSE2、地图、规划、执行节点及可选 RViz。退出时停止本轮拥有的 Gazebo 与算法进程。
 
+自动 360° 启动扫描的模块、配置、状态分支和专用测试已删除。机器人直接进入正常建图与 NBV，任务自身的 LOOK、MOVE 对齐和真实新热帧验收保留。
+
 普通默认仍为二维正式探索：异步 C++ NBV、ROSE2、`racer_route_v1`、`v1_b`、平滑/RPP；Search Belief、Mock、Detection Shadow、Hybrid、Prefetch 均默认 OFF。未指定场景时默认 `small_house`，Gazebo 默认仿真倍率 0.6。需要概率搜索或三维显示时，在同一命令前设置下文研究开关，不另设启动入口。
 
 ### ② Isaac Sim：只订阅外部仿真，消息就绪后启动算法
 
 ```bash
-HYBRID_WORLD_ENABLED=true HYBRID_PROFILE=utility \
-  bash start_isaacsim.sh --headless
+bash start_isaacsim.sh --gui
 ```
 
 启动顺序：连接 ROS2、创建传感器订阅 → 等待实际消息及推进中的时钟/TF → 启动 ROSE2、地图、规划、执行节点。脚本不会拉起 Isaac Sim、Gazebo 或仿真桥接，不会停止外部仿真；场景、倍率和机器人初始状态由仿真端管理。消息就绪后会启动作为算法服务的 ROSE2 容器。
 
 两个入口都等待 YAML 配置中的 Odometry、LiDAR PointCloud2、Thermal Image、CameraInfo、IMU，以及推进中的 `/clock` 和 `odom` 到 base / LiDAR / optical frame 的 TF 连通。只有话题名称或订阅数量不算就绪，必须由订阅回调实际收到消息。终端显示已收到/缺失的话题、时钟状态及缺失 TF；默认等待 100 秒，超时退出且不启动后续算法。进入算法后继续按消息采集时刻检查 TF 和图像有效性。
 
-示例中的研究开关启用三维建图、热融合、结构化信念和影子排序，同时启用二维 Detection Shadow 对照；不带这些开关时沿用普通默认配置。正式目标仍由 `v1_b` 选择。external 模式不使用 Gazebo Kelvin 检测器；需要 GUI 时将 `--headless` 换为 `--gui`。
+Isaac 入口默认打开 RViz2，并使用 `HYBRID_WORLD_ENABLED=true`、`HYBRID_PROFILE=thermal`：显示三维占据和实际可见表面的彩色热属性，正式 NBV 仍为 `v1_b`。需要后验更新或候选影子比较时，可分别指定 `HYBRID_PROFILE=belief` 或 `utility`。批量测试用 `--headless` 显式关闭 GUI；`HYBRID_WORLD_ENABLED=false` 可显式关闭三维模型。external 模式不使用 Gazebo Kelvin 检测器。
 
 ### ③ 本地算法回归：Python / C++ / 搜索与安全接口
 
@@ -151,7 +152,7 @@ python3 ros2_pkgs/thermalnav_active/tests/validate_hybrid_external.py \
 | `NBV_PREFETCH_ENABLED=true` | 开启 Prefetch V2；默认 false，OFF 保留为串行对照 |
 | `THERMALNAV_RUN_DIR` / `SIM_REAL_TIME_FACTOR` / `NBV_CPP_THREADS` | 运行目录、Gazebo 倍率、原 NBV 线程数 |
 
-两个入口共用 `--gui/--headless`、`--stage`、`--robot-config`、`--console`、`--dry-run` 等参数，各自固定仿真模式；Gazebo 的 `--scene` 用于选择本机场景，Isaac 的场景由外部仿真端管理。旧 `start.sh` 保留兼容，默认 Gazebo，也支持 `--simulator external`。`--dry-run` 解析配置，不启动 ROS/Docker。Ctrl+C 停止本轮算法及其拥有的子进程；Isaac 入口不操作外部仿真进程。不以低信念或固定 IDLE 时间宣布搜索完成。
+两个入口共用 `--gui/--headless`、`--stage`、`--robot-config`、`--console`、`--dry-run` 等参数，各自固定仿真模式；Gazebo 的 `--scene` 用于选择本机场景，Isaac 的场景由外部仿真端管理。根目录旧 `start.sh` 已移除；共享配置逻辑位于内部 `scripts/start_common.sh`，由两个入口调用。`--dry-run` 解析配置，不启动 ROS/Docker。Ctrl+C 停止本轮算法及其拥有的子进程；Isaac 入口不操作外部仿真进程。不以低信念或固定 IDLE 时间宣布搜索完成。
 
 | 配置职责 | 唯一维护位置 |
 | --- | --- |
@@ -179,3 +180,13 @@ JSON 状态为 `detected|valid_no_detection|error|timeout|invalid`。定位格�
 
 GT 只允许存在于独立模拟传感器/评估器，规划器不读取人体真值、人数或仿真语义。Gazebo mock 仍是静态 `person_*` 与二维 BEV 遮挡近似；传感器和机器人侧 PD 分别配置。外部合成热图的原始 L16 **不是摄氏温度**，算法不将其发布为真实温度或据此冒充人体检测器。
 
+
+### 二维导航与三维热地图显示
+
+LiDAR Segmentation BEV、Region、Frontier、A* 和 RPP 继续使用二维导航地图；Thermal 的空间属性附着在三维占据表面上，不是把二维热图简单拉高。Isaac GUI 在同一份 `pipeline.rviz` 基础上生成本轮 `rviz.rviz`，默认开启 `3D Occupancy` 与 `Thermal Surface / raw L16`，并改用可旋转的 Orbit 三维视角；原二维分割窗口和白色 BEV 保留。Gazebo 默认视图不变，不另维护第二套 RViz 源配置。
+
+三维热表面话题为 `/thermalnav/hybrid/thermal`，只有通过 L16、标定、时间同步和遮挡检查的已观测表面才有颜色，不会启动后就给整个场景染色。热云为空时应检查相机消息、CameraInfo、图像时刻 TF、同步与融合状态；三维占据可先于热属性出现。完整目标假设、C/E/b 投影、视锥和诊断射线仍可在 RViz 中按需开启。
+
+### 原有 v1_b 的前瞻字段
+
+`Future` 是当前候选对未知边界后续观察机会的面积等效价值；日志中的“二步增益”来自原 `exit_lookahead`，对少量候选检查第二段安全路径，并可能给正式 utility 增加非负 bonus。两者不同；`二步增益=0.000` 表示该项在当前显示精度下约为零，不代表计算被关闭。本轮启动、显示与脚本清理未改动这些原有正式评分，也未启用三维检测收益控制。

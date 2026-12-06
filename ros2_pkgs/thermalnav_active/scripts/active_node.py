@@ -371,10 +371,6 @@ class ActiveNode(Node):
             if commit and hasattr(self.visualization,'publish_camera_map'):self.visualization.publish_camera_map(a.header.stamp)
             if commit and hasattr(self,'observation_barrier'):
                 self.observation_barrier.commit(pair_stamp,self.grid.last_scan,self.visualization.camera_map_stats['image_stamp'])
-            scan=getattr(self,'initial_scan',None)
-            if commit and scan is not None and scan.pending:
-                for j,img,origin,R,K,info in transforms:
-                    if j==0:scan.observe_thermal(stamp(img),math.atan2(R[1,2],R[0,2]),2*math.atan2(info.width,2*K[0,0]))
             self.record_age('thermal_commit',pair_stamp)
             if getattr(self,'search_belief',None) is not None:self.update_search_belief(transforms)
             self.last_pair=pair_stamp;self.diagnostic=('valid stereo; goal observation committed' if eligible else 'valid stereo; transit coverage committed; goal unconfirmed') if commit else 'valid stereo; waiting for observation pose'
@@ -586,8 +582,6 @@ class ActiveNode(Node):
         pose=self.pose();safe=self.grid.safe(self.radius)
         prefetch=getattr(self,'nbv_prefetch',None)
         if prefetch is not None and (self.current is None or not prefetch.control_after_publish):prefetch.observe(self,ros_now)
-        if self.current is None and self.autonomous and getattr(self,'initial_scan',None) is not None and self.initial_scan.pending:
-            self.tick_initial_scan(ros_now,now,pose,safe);return
         if self.current is None:
             self.velocity()
             if not self.autonomous:return
@@ -746,7 +740,7 @@ class ActiveNode(Node):
             p=PoseStamped();p.header=path.header;p.pose.position.x,p.pose.position.y=self.grid.world(c);p.pose.position.z=self.grid.floor+.18;p.pose.orientation.w=1.;path.poses.append(p)
         self.path_pub.publish(path)
         area=float(self.grid.covered.sum())*self.grid.res**2;elapsed=time.monotonic()-self.started
-        data={'active_goal':None if not self.current or self.odom is None else {'xy':self.grid.world(self.current.cell),'yaw':self.current.yaw,'position_error':math.dist(self.pose()[:2],self.grid.world(self.current.cell)),'yaw_error':wrap(self.current.yaw-self.pose()[2]),'remaining_segments':len(self.path)},'near_field_inferred_cells':self.visualization.inferred_display_cells,'near_field_model':getattr(self.visualization,'near_field_stats',{'enabled':False}),'initial_scan':self.initial_scan.snapshot(self.execution_now()) if getattr(self,'initial_scan',None) is not None else {'enabled':False},'ground_surface':self.visualization.surface.diagnostic,'camera_ground_seen_cells':int(self.visualization.camera_seen.sum()),'navigation_phase':self.tracker.phase,'move_yaw':self.tracker.move_yaw,'observe_yaw':None if not self.current else self.current.yaw,'rotation_radius':self.rotation_radius,'recovery_cell':self.recovery_cell,'goal_observation_stamp':self.goal_observation_stamp,'policy':self.policy,'state':self.current.action if self.current else 'IDLE','enabled':self.enabled,
+        data={'active_goal':None if not self.current or self.odom is None else {'xy':self.grid.world(self.current.cell),'yaw':self.current.yaw,'position_error':math.dist(self.pose()[:2],self.grid.world(self.current.cell)),'yaw_error':wrap(self.current.yaw-self.pose()[2]),'remaining_segments':len(self.path)},'near_field_inferred_cells':self.visualization.inferred_display_cells,'near_field_model':getattr(self.visualization,'near_field_stats',{'enabled':False}),'ground_surface':self.visualization.surface.diagnostic,'camera_ground_seen_cells':int(self.visualization.camera_seen.sum()),'navigation_phase':self.tracker.phase,'move_yaw':self.tracker.move_yaw,'observe_yaw':None if not self.current else self.current.yaw,'rotation_radius':self.rotation_radius,'recovery_cell':self.recovery_cell,'goal_observation_stamp':self.goal_observation_stamp,'policy':self.policy,'state':self.current.action if self.current else 'IDLE','enabled':self.enabled,
               'diagnostic':self.diagnostic,'last_fault':self.last_fault,'healthy':self.healthy,'navigation_diagnostic':self.navigation_diagnostic,'geometry':self.scan_diagnostic,'scan_frames':self.grid.frames,
               'valid_pair_stamp':self.last_pair,'visual_coverage_m2':area,'coverage_per_meter':area/max(self.distance,.01),
               'transit_observations':self.transit_observations,'transit_pairs':self.transit_pairs,'transit_new_m2':self.transit_new_cells*self.grid.res**2,

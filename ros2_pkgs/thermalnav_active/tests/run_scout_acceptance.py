@@ -25,7 +25,7 @@ def boot(name,stage='sensors',config=None,world=None):
  env['THERMALNAV_RUN_DIR']=str(OUT/name);env['ROBOT_CONFIG_FILE']=str(config or ROOT/'config/robot_scout_mini.yaml')
  if world:env['ACTIVE_WORLD']=str(world)
  else:env['ACTIVE_WORLD']=str(ROOT/'ros2_pkgs/thermalnav_gazebo/worlds/scout_validation.world')
- p=spawn(name+'_launcher',['bash',str(ROOT/'start.sh'),'--robot','scout_mini','--headless','--stage',stage]);end=time.monotonic()+120
+ p=spawn(name+'_launcher',['bash',str(ROOT/'start_gazebo.sh'),'--robot','scout_mini','--headless','--stage',stage]);end=time.monotonic()+120
  while time.monotonic()<end:
   if p.poll() is not None:raise RuntimeError('Simulator exited: '+name)
   if 'READY:' in (OUT/(name+'_launcher.log')).read_text():return

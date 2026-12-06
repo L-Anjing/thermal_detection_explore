@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Mainline: SCOUT + ROSE2 + RACER region route + asynchronous C++ thermal NBV.
 set -euo pipefail
-ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 smooth_navigation="${SMOOTH_NAVIGATION:-true}"
 dry_run=false
 args=()
@@ -21,7 +21,7 @@ while [[ $# -gt 0 ]]; do
 Usage: bash start_gazebo.sh [options] | bash start_isaacsim.sh [options]
 Gazebo: launch the simulator, then wait for ROS inputs before starting algorithms.
 Isaac Sim: only subscribe to an already-running simulator, then start algorithms.
-Compatibility: bash start.sh [--simulator gazebo|external] [options]
+Both entries share this configuration pipeline and fix their own simulator mode.
 Default: SCOUT MINI, small_house, ROSE2, RACER region route, asynchronous C++ NBV,
          v1_b thermal utility, smooth tracking, GUI, VLM disabled, sim rate 0.6.
 Options: --gui|--headless; --scene small_house|teaching_building;
@@ -60,14 +60,9 @@ if not isinstance(cfg, dict):
     raise ValueError('target configuration must be a mapping')
 # Old experiment configurations may contain provider options; they never activate a runtime.
 for key in list(cfg):
-    if key.startswith(('event_', 'vlm_')) or key in ('base_url','api_style','model','max_output_tokens','max_requests_per_run','timeout_seconds'):
+    if key.startswith(('event_', 'vlm_')) or key in ('base_url','api_style','model','max_output_tokens','max_requests_per_run','timeout_seconds','initial_scan'):
         cfg.pop(key)
 cfg['region_by_region_enabled']=True
-scan=dict(cfg.get('initial_scan',{}))
-if os.environ.get('INITIAL_SCAN') is not None:scan['enabled']=os.environ['INITIAL_SCAN'].lower()=='true'
-if os.environ.get('INITIAL_SCAN_ANGULAR_VELOCITY') is not None:scan['angular_velocity']=float(os.environ['INITIAL_SCAN_ANGULAR_VELOCITY'])
-if os.environ.get('INITIAL_SCAN_TIMEOUT_S') is not None:scan['timeout_s']=float(os.environ['INITIAL_SCAN_TIMEOUT_S'])
-cfg['initial_scan']=scan
 search=dict(cfg.get('search_belief',{}))
 if os.environ.get('SEARCH_BELIEF_ENABLED') is not None:
     flag=os.environ['SEARCH_BELIEF_ENABLED'].lower()
@@ -158,6 +153,8 @@ echo "Mainline: $compute_mode utility=$utility_mode scene=$display_scene robot=$
 import sys,yaml
 c=yaml.safe_load(open(sys.argv[1]));s=c.get('search_belief',{})
 print('Research:', 'search='+str(s.get('enabled',False)).lower(), 'mock='+str(s.get('mock_enabled',False)).lower(), 'detection_shadow='+str(c.get('detection_shadow',{}).get('enabled',False)).lower(), 'prefetch='+str(c.get('nbv_prefetch_enabled',False)).lower())
+h=c.get('hybrid_world',{})
+print('Hybrid:', 'enabled='+str(h.get('enabled',False)).lower(), 'thermal='+str(h.get('thermal',False)).lower(), 'belief_update='+str(h.get('update_belief',True)).lower(), 'shadow='+str(h.get('shadow',False)).lower())
 PYCFG
 if [[ "$dry_run" == true ]]; then
     printf 'Command: bash %q' "$ROOT/scripts/launch_scout.sh"

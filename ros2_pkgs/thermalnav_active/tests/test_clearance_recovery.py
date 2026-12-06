@@ -80,7 +80,7 @@ def test_node_recovery_keeps_freshness_owner_gate_and_waits_new_map_after_stop()
     from nav_msgs.msg import Odometry
     g,m,p=real_stall();g.footprint=m;node=object.__new__(ScoutActiveNode)
     node.clearance_recovery=ClearanceRecovery();node.grid=g;node.current=None
-    node.autonomous=node.enabled=node.healthy=True;node.initial_scan=S(pending=False)
+    node.autonomous=node.enabled=node.healthy=True
     node.odom=Odometry();node.odom.header.stamp.sec=11;node.odom.pose.pose.orientation.w=1.
     node.odom_wall=node.scan_wall=time.monotonic();node.last_pair=11.
     node.get_clock=lambda:S(now=lambda:S(nanoseconds=11_100_000_000));node.execution_now=lambda:11.1

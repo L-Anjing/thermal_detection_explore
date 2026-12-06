@@ -17,10 +17,10 @@ for mode in (['baseline','racer_route_v1'] if args.mode=='both' else [args.mode]
     if folder.exists():raise SystemExit('Refusing to overwrite evidence: '+str(folder))
     folder.mkdir()
     env=os.environ.copy();env.update(REGION_ROUTE_MODE=mode,THERMAL_CENTRIC_MODE='v1_b',
-        SIM_REAL_TIME_FACTOR='1.0',INITIAL_SCAN='false',SCOUT_RVIZ='false')
+        SIM_REAL_TIME_FACTOR='1.0',SCOUT_RVIZ='false')
     installed=ROOT/'install/thermalnav_active/lib/thermalnav_active'
     manifest=dict(mode=mode,sim_budget_s=args.seconds,spawn=args.spawn,scene='teaching_building',thermal_mode='v1_b',
-        initial_scan=False,source_hashes={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in installed.glob('*.py')})
+        source_hashes={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in installed.glob('*.py')})
     print('START',mode,'simulation budget',args.seconds,flush=True)
     with (folder/'evaluation.log').open('w') as stream:
         result=subprocess.run([sys.executable,str(Path(__file__).with_name('validate_scout_pipeline.py')),

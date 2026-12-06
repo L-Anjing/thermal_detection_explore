@@ -219,10 +219,10 @@ def test_external_cli_defaults_and_truth_boundary(tmp_path):
     import subprocess,os
     root=Path(__file__).resolve().parents[3]
     env=dict(os.environ,HYBRID_WORLD_ENABLED='true',HYBRID_PROFILE='utility')
-    result=subprocess.run(['bash',str(root/'start.sh'),'--simulator','external','--headless','--dry-run'],env=env,text=True,capture_output=True)
+    result=subprocess.run(['bash',str(root/'start_isaacsim.sh'),'--headless','--dry-run'],env=env,text=True,capture_output=True)
     assert result.returncode==0
     env['MOCK_SEARCH_SENSOR_CONFIG']='not-opened.yaml'
-    result=subprocess.run(['bash',str(root/'start.sh'),'--simulator','external','--dry-run'],env=env,text=True,capture_output=True)
+    result=subprocess.run(['bash',str(root/'start_isaacsim.sh'),'--dry-run'],env=env,text=True,capture_output=True)
     assert result.returncode!=0 and 'external mode cannot use scene-ground-truth mock sensor' in result.stderr
     import ast
     for name in ('hybrid_world.py','hybrid_runtime.py','hybrid_shadow.py'):

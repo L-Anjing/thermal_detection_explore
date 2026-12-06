@@ -34,7 +34,7 @@ def download():
 
 def adapt(assets=ASSETS, output=OUTPUT):
     if not (assets / 'UPSTREAM_COMMIT').exists() or (assets / 'UPSTREAM_COMMIT').read_text().strip() != COMMIT:
-        raise RuntimeError('Small House resources missing or wrong version. Run: bash start.sh --prepare-small-house')
+        raise RuntimeError('Small House resources missing or wrong version. Run: bash start_gazebo.sh --prepare-small-house')
     # Upstream portrait meshes climb one directory too far to reach photos.
     # Repair resource paths only, retaining the actual upstream image content.
     for dae in (assets / 'models').rglob('*.DAE'):

@@ -23,7 +23,7 @@ class MainlineTests(unittest.TestCase):
 
     def test_public_cli_rejects_retired_versions_before_launch(self):
         for policy in ('nbv_v1','nbv_v2','room_aware_nbv','local_efficiency_nbv','exploration_value_nbv','active_visual','nearest_frontier'):
-            run=subprocess.run(['bash',str(ROOT/'start.sh'),'--policy',policy,'--headless'],text=True,capture_output=True,timeout=5)
+            run=subprocess.run(['bash',str(ROOT/'start_gazebo.sh'),'--policy',policy,'--headless'],text=True,capture_output=True,timeout=5)
             self.assertEqual(run.returncode,2,policy)
             self.assertIn('Only the exploration mainline',run.stderr)
             self.assertNotIn('Launching',run.stdout)

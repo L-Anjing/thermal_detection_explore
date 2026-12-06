@@ -26,7 +26,7 @@ while [[ $# -gt 0 ]]; do
   --active) shift ;;
   --build) exec bash "$ROOT/config/docker/build.sh" scout ;;
   --prepare-small-house) exec /usr/bin/python3 "$ROOT/scripts/prepare_small_house.py" --download ;;
-  -h|--help) echo 'Usage: bash start.sh [--robot scout_mini] [--gui|--headless] [--scene small_house|teaching_building] [--stage sensors|mapping|coverage|navigation|exploration] [--nbv-mode target_aware] [--robot-config YAML] [--build]'; exit 0 ;;
+  -h|--help) echo 'Usage: bash start_gazebo.sh | bash start_isaacsim.sh [--robot scout_mini] [--gui|--headless] [--scene small_house|teaching_building] [--stage sensors|mapping|coverage|navigation|exploration] [--nbv-mode target_aware] [--robot-config YAML] [--build]'; exit 0 ;;
   *) echo "Unknown option: $1" >&2; exit 2 ;;
  esac
 done
@@ -41,7 +41,7 @@ case "$THERMALNAV_CONSOLE" in off|events|verbose) ;; *) echo 'Invalid console mo
 if [[ "$HEADLESS" == false && -z "${XAUTHORITY:-}" && -r "/run/user/$(id -u)/gdm/Xauthority" ]]; then
  export XAUTHORITY="/run/user/$(id -u)/gdm/Xauthority"
 fi
-: "${TARGET_CONFIG_FILE:?Use bash start.sh to prepare the mainline configuration}"
+: "${TARGET_CONFIG_FILE:?Use bash start_gazebo.sh or bash start_isaacsim.sh to prepare the configuration}"
 source /opt/ros/humble/setup.bash
 source "$ROOT/install/local_setup.bash"
 exec /usr/bin/python3 "$ROOT/scripts/scout_runtime.py"

@@ -81,6 +81,26 @@ def wait_sensor_ready(config, external, stopping, progress, processes, timeout=1
         node.destroy_node();rclpy.shutdown()
 
 
+def rviz_configuration(platform, target, external, folder):
+    """Derive the Isaac 3D view from the one maintained RViz configuration."""
+    source=ROOT/'ros2_pkgs/thermalnav_active/config/pipeline.rviz'
+    if not external:return source
+    view=yaml.safe_load(source.read_text());manager=view['Visualization Manager']
+    hybrid=target.get('hybrid_world',{});enabled=hybrid.get('enabled',False)
+    for display in manager['Displays']:
+        topic=display.get('Topic',{}).get('Value')
+        if display.get('Name')=='Raw LiDAR 3D':display['Topic']['Value']=platform['lidar']['topic']
+        if topic=='/thermalnav/hybrid/occupancy':display['Enabled']=bool(enabled)
+        if topic=='/thermalnav/hybrid/thermal':display['Enabled']=bool(enabled and hybrid.get('thermal',True))
+    if enabled:
+        manager['Views']['Current']=dict(Class='rviz_default_plugins/Orbit',Name='3D Thermal World',
+            Distance=18.,Pitch=.65,Yaw=.785398)
+        manager['Views']['Current']['Focal Point']=dict(X=0.,Y=0.,Z=.5)
+        manager['Views']['Current']['Target Frame']=platform['robot']['base_frame']
+    destination=folder/'rviz.rviz';destination.write_text(yaml.safe_dump(view,sort_keys=False,allow_unicode=True))
+    return destination
+
+
 def main():
     events=ConsoleEvents();display=ExplorationConsole(events,float(os.environ.get('THERMALNAV_CONSOLE_INTERVAL','10')))
     external=os.environ.get('THERMALNAV_SIMULATOR','gazebo')=='external'
@@ -182,8 +202,9 @@ def main():
             launch('bev_debug',[sys.executable,str(lib/'bev_debug_node.py'),*common,'-p','odom_topic:='+r['odom_topic']])
             launch('active',[sys.executable,str(lib/'scout_active.py'),*common,*cli,*remaps])
         if headless=='false' and os.environ.get('SCOUT_RVIZ','true')=='true':
-            launch('rviz',['rviz2','-d',str(ROOT/'ros2_pkgs/thermalnav_active/config/pipeline.rviz'),'--ros-args','-r','__node:=rviz_thermalnav','-p','use_sim_time:=true'])
-            events.emit('VIEW','单窗口：LiDAR BEV / Region BEV / 当前热图；主视图为 Thermal coverage + 青色实际轨迹 + 紫色规划路径')
+            rviz_path=rviz_configuration(c,target_cfg if stage!='sensors' else {},external,folder)
+            launch('rviz',['rviz2','-d',str(rviz_path),'--ros-args','-r','__node:=rviz_thermalnav','-p','use_sim_time:=true'])
+            events.emit('VIEW','单窗口：3D Orbit视角；Occupancy / 彩色热表面按Hybrid开关显示，LiDAR分割BEV与导航保持二维' if external and stage!='sensors' and target_cfg.get('hybrid_world',{}).get('enabled',False) else '单窗口：LiDAR BEV / Region BEV / 当前热图；主视图为 Thermal coverage + 青色实际轨迹 + 紫色规划路径')
         monitor=None;last_status={};last_status_wall=[time.monotonic()];idle_since=None;idle_limit=float(os.environ.get('THERMALNAV_IDLE_SECONDS','60'))
         if stage!='sensors':
             from std_msgs.msg import String
